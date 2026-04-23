@@ -1,4 +1,6 @@
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useState } from 'react'
+import { useAuthContext } from '../app/auth-context.jsx'
 import { useBrandContext } from '../app/brand-context.jsx'
 import { useCampaignContext } from '../app/campaign-context.jsx'
 import { useAdSetContext } from '../app/adset-context.jsx'
@@ -9,28 +11,44 @@ import {
 
 function getDesktopNavClasses(isActive) {
   return [
-    'group flex items-start gap-3 rounded-2xl border px-4 py-3 transition-all duration-200',
+    'group flex items-start gap-3 rounded-2xl border px-4 py-3 transition-all duration-200 hover:-translate-y-0.5',
     isActive
-      ? 'border-zinc-700 bg-white text-zinc-950 shadow-[0_16px_40px_-28px_rgba(255,255,255,0.65)]'
-      : 'border-transparent text-zinc-400 hover:border-zinc-800 hover:bg-zinc-900 hover:text-zinc-100',
+      ? 'border-zinc-100 bg-white text-zinc-950 shadow-[0_18px_42px_-28px_rgba(255,255,255,0.72)] ring-1 ring-white/10'
+      : 'border-transparent text-zinc-400 hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-100 hover:shadow-[0_18px_40px_-32px_rgba(15,23,42,0.55)]',
   ].join(' ')
 }
 
 function getMobileNavClasses(isActive) {
   return [
-    'inline-flex min-w-fit rounded-full border px-4 py-2 text-sm font-medium transition-colors duration-200',
+    'inline-flex min-w-fit rounded-full border px-4 py-2 text-sm font-medium transition-all duration-200',
     isActive
       ? 'border-zinc-950 bg-zinc-950 text-white shadow-[0_14px_32px_-24px_rgba(15,23,42,0.45)]'
-      : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950',
+      : 'border-zinc-200 bg-white text-zinc-700 hover:-translate-y-0.5 hover:border-zinc-950/30 hover:bg-zinc-50 hover:text-zinc-950',
   ].join(' ')
 }
 
 function AppShell() {
   const location = useLocation()
   const activeItem = getActiveNavigationItem(location.pathname)
+  const { currentUser, logout } = useAuthContext()
   const { selectedBrand } = useBrandContext()
   const { selectedCampaign } = useCampaignContext()
   const { selectedAdSetCount } = useAdSetContext()
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
+
+  async function handleLogout() {
+    if (isLoggingOut) {
+      return
+    }
+
+    setIsLoggingOut(true)
+
+    try {
+      await logout()
+    } finally {
+      setIsLoggingOut(false)
+    }
+  }
 
   return (
     <div className="min-h-screen bg-[var(--app-bg)] text-zinc-950">
@@ -100,6 +118,31 @@ function AppShell() {
           </nav>
 
           <div className="mt-auto rounded-[28px] border border-white/10 bg-white/5 p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
+                  Session
+                </p>
+                <p className="mt-3 text-base font-medium text-white">
+                  {currentUser?.name ?? 'Internal operator'}
+                </p>
+                <p className="mt-1 text-sm leading-6 text-zinc-400">
+                  {currentUser?.email ?? 'internal@doneforyou'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={isLoggingOut}
+                className="inline-flex rounded-full border border-white/10 bg-zinc-900 px-3 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:border-zinc-800 disabled:bg-zinc-900 disabled:text-zinc-500"
+              >
+                {isLoggingOut ? 'Signing out...' : 'Logout'}
+              </button>
+            </div>
+
+            <div className="my-5 border-t border-white/10" />
+
             <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
               Brand context
             </p>
@@ -118,7 +161,7 @@ function AppShell() {
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <span className="rounded-full border border-white/10 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300">
-                    {selectedBrand.activeCampaigns} mock campaigns
+                    {selectedBrand.activeCampaigns} active campaigns
                   </span>
                   <span className="rounded-full border border-white/10 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300">
                     {selectedBrand.leadForms.length} lead forms
@@ -217,6 +260,21 @@ function AppShell() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {currentUser ? (
+                    <>
+                      <span className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600">
+                        {currentUser.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        disabled={isLoggingOut}
+                        className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600 transition-colors duration-200 hover:border-zinc-950/30 hover:bg-zinc-50 hover:text-zinc-950 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400"
+                      >
+                        {isLoggingOut ? 'Signing out...' : 'Logout'}
+                      </button>
+                    </>
+                  ) : null}
                   <span className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600">
                     Premium shell
                   </span>

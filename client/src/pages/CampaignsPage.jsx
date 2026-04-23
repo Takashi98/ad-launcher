@@ -23,21 +23,75 @@ const cplFormatter = new Intl.NumberFormat('en-US', {
 const numberFormatter = new Intl.NumberFormat('en-US')
 
 function CampaignsPage() {
-  const { selectedBrand } = useBrandContext()
+  const {
+    brandsError,
+    brandsStatus,
+    refreshBrands,
+    selectedBrand,
+  } = useBrandContext()
   const {
     brandCampaigns,
     brandPerformanceSummary,
+    campaignsError,
+    campaignsStatus,
+    refreshCampaigns,
     selectedCampaign,
     selectCampaign,
     clearSelectedCampaign,
   } = useCampaignContext()
   const {
+    adSetsError,
+    adSetsStatus,
     campaignAdSets,
+    refreshAdSets,
     selectedAdSets,
     selectedAdSetCount,
     toggleAdSetSelection,
     clearSelectedAdSets,
   } = useAdSetContext()
+
+  if (brandsStatus === 'loading') {
+    return (
+      <section className="rounded-[30px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_24px_65px_-45px_rgba(15,23,42,0.35)] sm:p-8">
+        <p className="text-[11px] uppercase tracking-[0.3em] text-zinc-500">
+          Backend mock API
+        </p>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-zinc-950 sm:text-4xl">
+          Loading brand context
+        </h1>
+        <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600 sm:text-base">
+          Campaign discovery is waiting for the backend brand list so the saved
+          brand context can be restored first.
+        </p>
+      </section>
+    )
+  }
+
+  if (brandsStatus === 'error') {
+    return (
+      <section className="rounded-[30px] border border-rose-200 bg-rose-50 p-6 shadow-[0_24px_65px_-45px_rgba(190,24,93,0.18)] sm:p-8">
+        <p className="text-[11px] uppercase tracking-[0.3em] text-rose-700">
+          Backend mock API
+        </p>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-rose-950 sm:text-4xl">
+          Brand context could not load
+        </h1>
+        <p className="mt-4 max-w-2xl text-sm leading-7 text-rose-900 sm:text-base">
+          {brandsError?.message ??
+            'The campaign page could not load brands from the backend mock API.'}
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={refreshBrands}
+            className="inline-flex rounded-full border border-rose-900 bg-rose-900 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-rose-800"
+          >
+            Retry brand load
+          </button>
+        </div>
+      </section>
+    )
+  }
 
   if (!selectedBrand) {
     return (
@@ -55,7 +109,7 @@ function CampaignsPage() {
             eyebrow: 'Future data',
             title: 'Campaign and ad-set flow',
             description:
-              'This page now becomes the frontend browser for both brand campaigns and the ad sets inside the selected campaign.',
+              'This page now becomes the shared browser for both brand campaigns and the ad sets inside the selected campaign.',
           },
           {
             eyebrow: 'Next step',
@@ -71,26 +125,56 @@ function CampaignsPage() {
   const performanceCards = [
     {
       label: 'Last 3 days spend',
-      value: currencyFormatter.format(brandPerformanceSummary.last3Days.spend),
-      caption: `Aggregate spend across ${brandPerformanceSummary.campaignCount} mock campaigns for ${selectedBrand.name}.`,
+      value:
+        campaignsStatus === 'ready'
+          ? currencyFormatter.format(brandPerformanceSummary.last3Days.spend)
+          : campaignsStatus === 'loading'
+            ? 'Loading...'
+            : 'Unavailable',
+      caption:
+        campaignsStatus === 'ready'
+          ? `Aggregate spend across ${brandPerformanceSummary.campaignCount} campaigns for ${selectedBrand.name}.`
+          : 'Campaign metrics will appear after the backend mock API responds.',
       inverted: true,
     },
     {
       label: 'Last 3 days leads',
-      value: numberFormatter.format(brandPerformanceSummary.last3Days.leads),
+      value:
+        campaignsStatus === 'ready'
+          ? numberFormatter.format(brandPerformanceSummary.last3Days.leads)
+          : campaignsStatus === 'loading'
+            ? 'Loading...'
+            : 'Unavailable',
       caption:
-        'Combined lead volume from the brand campaign set over the last 3 days.',
+        campaignsStatus === 'ready'
+          ? 'Combined lead volume from the brand campaign set over the last 3 days.'
+          : 'Lead volume will populate after campaign data loads.',
     },
     {
       label: 'Blended CPL',
-      value: cplFormatter.format(brandPerformanceSummary.last3Days.cpl),
+      value:
+        campaignsStatus === 'ready'
+          ? cplFormatter.format(brandPerformanceSummary.last3Days.cpl)
+          : campaignsStatus === 'loading'
+            ? 'Loading...'
+            : 'Unavailable',
       caption:
-        'Total spend divided by total leads across the selected brand campaign list.',
+        campaignsStatus === 'ready'
+          ? 'Total spend divided by total leads across the selected brand campaign list.'
+          : 'CPL becomes available once the backend campaign summary returns.',
     },
     {
       label: 'Active campaigns',
-      value: numberFormatter.format(brandPerformanceSummary.activeCampaignCount),
-      caption: `${brandPerformanceSummary.inactiveCampaignCount} inactive campaigns remain visible for context.`,
+      value:
+        campaignsStatus === 'ready'
+          ? numberFormatter.format(brandPerformanceSummary.activeCampaignCount)
+          : campaignsStatus === 'loading'
+            ? 'Loading...'
+            : 'Unavailable',
+      caption:
+        campaignsStatus === 'ready'
+          ? `${brandPerformanceSummary.inactiveCampaignCount} inactive campaigns remain visible for context.`
+          : 'Active and inactive counts will populate after the backend response.',
     },
   ]
 
@@ -111,10 +195,9 @@ function CampaignsPage() {
               Campaigns
             </h1>
             <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600 sm:text-base">
-              This page shows the selected brand&apos;s campaigns and, once a
-              campaign is chosen, the ad sets available inside that campaign.
-              The next launcher step now depends on brand, campaign, and one or
-              more selected ad sets.
+              This page now loads the selected brand&apos;s campaigns and ad
+              sets from the backend mock API. The next launcher step still
+              depends on brand, campaign, and one or more selected ad sets.
             </p>
           </div>
 
@@ -123,12 +206,18 @@ function CampaignsPage() {
               Current campaign
             </p>
             <p className="mt-3 text-lg font-medium tracking-tight">
-              {selectedCampaign ? selectedCampaign.name : 'No campaign selected'}
+              {campaignsStatus === 'loading'
+                ? 'Loading campaigns...'
+                : selectedCampaign
+                  ? selectedCampaign.name
+                  : 'No campaign selected'}
             </p>
             <p className="mt-2 max-w-xs text-sm leading-6 text-zinc-400">
-              {selectedCampaign
-                ? `${selectedAdSetCount} ad sets selected for this campaign.`
-                : 'Select one active campaign from the list below to unlock ad-set selection.'}
+              {campaignsStatus === 'loading'
+                ? 'The backend mock API is restoring campaign context for the selected brand.'
+                : selectedCampaign
+                  ? `${selectedAdSetCount} ad sets selected for this campaign.`
+                  : 'Select one active campaign from the list below to unlock ad-set selection.'}
             </p>
           </div>
         </div>
@@ -146,18 +235,52 @@ function CampaignsPage() {
         </div>
       </div>
 
-      {brandCampaigns.length === 0 ? (
+      {campaignsStatus === 'loading' ? (
         <div className="rounded-[30px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)] sm:p-8">
           <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-            No campaigns mapped
+            Backend mock API
+          </p>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+            Loading campaigns for {selectedBrand.name}
+          </h2>
+          <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600">
+            Fetching brand campaigns and the recent performance summary from the
+            backend mock contract.
+          </p>
+        </div>
+      ) : campaignsStatus === 'error' ? (
+        <div className="rounded-[30px] border border-rose-200 bg-rose-50 p-6 shadow-[0_20px_55px_-42px_rgba(190,24,93,0.18)] sm:p-8">
+          <p className="text-[11px] uppercase tracking-[0.28em] text-rose-700">
+            Backend mock API
+          </p>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-rose-950">
+            Campaigns could not load for {selectedBrand.name}
+          </h2>
+          <p className="mt-4 max-w-2xl text-sm leading-7 text-rose-900">
+            {campaignsError?.message ??
+              'The backend mock API did not return campaigns for the selected brand.'}
+          </p>
+          <div className="mt-6 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={refreshCampaigns}
+              className="inline-flex rounded-full border border-rose-900 bg-rose-900 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-rose-800"
+            >
+              Retry campaign load
+            </button>
+          </div>
+        </div>
+      ) : brandCampaigns.length === 0 ? (
+        <div className="rounded-[30px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)] sm:p-8">
+          <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
+            No campaigns returned
           </p>
           <h2 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
             No campaigns are available for {selectedBrand.name} yet
           </h2>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600">
-            This brand has no mock campaigns in the current frontend dataset, so
-            there is nothing to select yet. You can switch brands now or add
-            more mock campaigns in a future task.
+            The backend mock API returned an empty campaign list for this brand,
+            so there is nothing to select yet.
           </p>
           <div className="mt-6 flex flex-wrap gap-2">
             <Link
@@ -169,7 +292,7 @@ function CampaignsPage() {
             <button
               type="button"
               onClick={clearSelectedCampaign}
-              className="inline-flex rounded-full border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 transition-colors duration-200 hover:border-zinc-300 hover:text-zinc-950"
+              className="inline-flex rounded-full border border-zinc-300 bg-zinc-50 px-4 py-2 text-sm font-medium text-zinc-950 transition-colors duration-200 hover:border-zinc-950/25 hover:bg-white"
             >
               Clear campaign selection
             </button>
@@ -276,7 +399,7 @@ function CampaignsPage() {
                     <button
                       type="button"
                       onClick={clearSelectedCampaign}
-                      className="inline-flex rounded-full border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 transition-colors duration-200 hover:border-zinc-300 hover:text-zinc-950"
+                      className="inline-flex rounded-full border border-zinc-300 bg-zinc-50 px-4 py-2 text-sm font-medium text-zinc-950 transition-colors duration-200 hover:border-zinc-950/25 hover:bg-white"
                     >
                       Clear campaign
                     </button>
@@ -336,7 +459,7 @@ function CampaignsPage() {
                   <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600 sm:text-base">
                     Choose one or more ad sets inside the selected campaign. The
                     selection is stored per brand and campaign, so it restores on
-                    refresh only when the current context is still valid.
+                    refresh only when the backend-loaded context is still valid.
                   </p>
                 </div>
 
@@ -345,30 +468,69 @@ function CampaignsPage() {
                     Current ad-set selection
                   </p>
                   <p className="mt-3 text-lg font-medium tracking-tight">
-                    {selectedAdSetCount > 0
+                    {adSetsStatus === 'loading'
+                      ? 'Loading ad sets...'
+                      : selectedAdSetCount > 0
                       ? `${selectedAdSetCount} ad sets selected`
                       : 'No ad sets selected'}
                   </p>
                   <p className="mt-2 max-w-xs text-sm leading-6 text-zinc-400">
-                    {selectedAdSetCount > 0
-                      ? 'Launcher can now move to the next placeholder step.'
-                      : 'Pick one or more active ad sets below to continue.'}
+                    {adSetsStatus === 'loading'
+                      ? 'The backend mock API is restoring ad sets for this campaign.'
+                      : selectedAdSetCount > 0
+                        ? 'Launcher can now move to the next placeholder step.'
+                        : 'Pick one or more active ad sets below to continue.'}
                   </p>
                 </div>
               </div>
 
-              {campaignAdSets.length === 0 ? (
+              {adSetsStatus === 'loading' ? (
                 <div className="mt-8 rounded-[28px] border border-zinc-200/80 bg-zinc-50 p-6">
                   <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-                    No ad sets mapped
+                    Backend mock API
+                  </p>
+                  <h3 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+                    Loading ad sets for {selectedCampaign.name}
+                  </h3>
+                  <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600">
+                    Fetching campaign ad sets from the backend mock contract so
+                    the stored multi-select state can be restored safely.
+                  </p>
+                </div>
+              ) : adSetsStatus === 'error' ? (
+                <div className="mt-8 rounded-[28px] border border-rose-200 bg-rose-50 p-6">
+                  <p className="text-[11px] uppercase tracking-[0.28em] text-rose-700">
+                    Backend mock API
+                  </p>
+                  <h3 className="mt-3 text-2xl font-semibold tracking-tight text-rose-950">
+                    Ad sets could not load for {selectedCampaign.name}
+                  </h3>
+                  <p className="mt-4 max-w-2xl text-sm leading-7 text-rose-900">
+                    {adSetsError?.message ??
+                      'The backend mock API did not return ad sets for the selected campaign.'}
+                  </p>
+                  <div className="mt-6 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={refreshAdSets}
+                      className="inline-flex rounded-full border border-rose-900 bg-rose-900 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-rose-800"
+                    >
+                      Retry ad-set load
+                    </button>
+                  </div>
+                </div>
+              ) : campaignAdSets.length === 0 ? (
+                <div className="mt-8 rounded-[28px] border border-zinc-200/80 bg-zinc-50 p-6">
+                  <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
+                    No ad sets returned
                   </p>
                   <h3 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
                     No ad sets are available for {selectedCampaign.name}
                   </h3>
                   <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600">
-                    This campaign has no mock ad sets in the current frontend
-                    dataset. Select another campaign or extend the dataset in a
-                    later task.
+                    The backend mock API returned an empty ad-set list for this
+                    campaign. Select another campaign or extend the backend mock
+                    data in a later task.
                   </p>
                 </div>
               ) : (
@@ -449,7 +611,7 @@ function CampaignsPage() {
                           <button
                             type="button"
                             onClick={clearSelectedAdSets}
-                            className="inline-flex rounded-full border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 transition-colors duration-200 hover:border-zinc-300 hover:text-zinc-950"
+                            className="inline-flex rounded-full border border-zinc-300 bg-zinc-50 px-4 py-2 text-sm font-medium text-zinc-950 transition-colors duration-200 hover:border-zinc-950/25 hover:bg-white"
                           >
                             Clear ad sets
                           </button>

@@ -1,15 +1,29 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
-import AppShell from '../components/AppShell.jsx'
+import { PublicOnlyRoute, RequireAuth } from '../components/AuthGate.jsx'
+import ProtectedAppShell from '../components/ProtectedAppShell.jsx'
 import CampaignsPage from '../pages/CampaignsPage.jsx'
 import BrandsPage from '../pages/BrandsPage.jsx'
 import DashboardPage from '../pages/DashboardPage.jsx'
 import HistoryPage from '../pages/HistoryPage.jsx'
 import LauncherPage from '../pages/LauncherPage.jsx'
+import LoginPage from '../pages/LoginPage.jsx'
 
 export const appRouter = createBrowserRouter([
   {
+    path: '/login',
+    element: (
+      <PublicOnlyRoute>
+        <LoginPage />
+      </PublicOnlyRoute>
+    ),
+  },
+  {
     path: '/',
-    element: <AppShell />,
+    element: (
+      <RequireAuth>
+        <ProtectedAppShell />
+      </RequireAuth>
+    ),
     children: [
       {
         index: true,
@@ -37,8 +51,12 @@ export const appRouter = createBrowserRouter([
       },
       {
         path: '*',
-        element: <Navigate to="/dashboard" replace />,
+        element: <Navigate to="/" replace />,
       },
     ],
+  },
+  {
+    path: '*',
+    element: <Navigate to="/" replace />,
   },
 ])

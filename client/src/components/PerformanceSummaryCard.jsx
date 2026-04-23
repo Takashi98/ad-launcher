@@ -11,7 +11,7 @@ function PerformanceSummaryCard({ label, value, caption, inverted = false }) {
       <p
         className={[
           'text-[11px] uppercase tracking-[0.28em]',
-          inverted ? 'text-zinc-500' : 'text-zinc-500',
+          inverted ? 'text-zinc-400' : 'text-zinc-500',
         ].join(' ')}
       >
         {label}

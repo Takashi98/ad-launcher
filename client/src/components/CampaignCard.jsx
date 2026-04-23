@@ -26,10 +26,10 @@ function CampaignCard({ campaign, isSelected, onSelect }) {
       className={[
         'w-full rounded-[28px] border p-6 text-left transition-all duration-200',
         isSelected
-          ? 'border-zinc-950 bg-zinc-950 text-white shadow-[0_28px_70px_-50px_rgba(15,23,42,0.85)]'
+          ? 'border-zinc-950 bg-zinc-950 text-white shadow-[0_30px_78px_-48px_rgba(15,23,42,0.88)] ring-1 ring-zinc-700'
           : isSelectable
-            ? 'border-zinc-200/80 bg-white/88 text-zinc-950 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)] hover:border-zinc-300 hover:bg-white'
-            : 'cursor-not-allowed border-zinc-200/80 bg-white/70 text-zinc-500 opacity-85 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.2)]',
+            ? 'border-zinc-200/80 bg-white/92 text-zinc-950 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)] hover:-translate-y-1 hover:border-zinc-950/30 hover:bg-white hover:shadow-[0_26px_68px_-44px_rgba(15,23,42,0.42)]'
+            : 'border-zinc-200/80 bg-zinc-100/70 text-zinc-500 opacity-80 shadow-[0_14px_35px_-30px_rgba(15,23,42,0.18)]',
       ].join(' ')}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -40,7 +40,7 @@ function CampaignCard({ campaign, isSelected, onSelect }) {
               isSelected
                 ? 'border-white/10 bg-white/10 text-white'
                 : isSelectable
-                  ? 'border-zinc-200 bg-zinc-50 text-zinc-600'
+                  ? 'border-zinc-200 bg-zinc-50 text-zinc-700'
                   : 'border-zinc-200 bg-zinc-100 text-zinc-500',
             ].join(' ')}
           >
@@ -52,7 +52,7 @@ function CampaignCard({ campaign, isSelected, onSelect }) {
               campaign.status === 'active'
                 ? isSelected
                   ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
                 : isSelected
                   ? 'border-zinc-500/30 bg-zinc-500/10 text-zinc-300'
                   : 'border-zinc-200 bg-zinc-100 text-zinc-500',
@@ -64,7 +64,7 @@ function CampaignCard({ campaign, isSelected, onSelect }) {
 
         <span
           className={[
-            'text-sm font-medium',
+            'text-sm font-semibold tracking-tight',
             isSelected
               ? 'text-white'
               : isSelectable
@@ -75,7 +75,7 @@ function CampaignCard({ campaign, isSelected, onSelect }) {
           {isSelected
             ? 'Selected campaign'
             : isSelectable
-              ? 'Select campaign'
+              ? 'Click to select'
               : 'Not selectable'}
         </span>
       </div>

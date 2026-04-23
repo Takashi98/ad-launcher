@@ -4,6 +4,9 @@ import { useBrandContext } from '../app/brand-context.jsx'
 function BrandsPage() {
   const {
     brands,
+    brandsError,
+    brandsStatus,
+    refreshBrands,
     selectedBrand,
     selectedBrandId,
     selectBrand,
@@ -22,9 +25,9 @@ function BrandsPage() {
               Choose the brand before anything else
             </h1>
             <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600 sm:text-base">
-              This screen establishes the frontend brand context used by the
-              rest of the app. The selection is stored locally so operators can
-              return to the same working brand after refresh.
+              This screen establishes the shared brand context used by the rest
+              of the app. Brand data now loads from the backend mock API, while
+              the current selection still restores from localStorage.
             </p>
           </div>
 
@@ -37,7 +40,7 @@ function BrandsPage() {
             </p>
             <p className="mt-2 max-w-xs text-sm leading-6 text-zinc-400">
               {selectedBrand
-                ? 'Campaigns, Launcher, and History now resolve against this frontend brand context.'
+                ? 'Campaigns, Launcher, and History now resolve against this shared brand context.'
                 : 'Select a brand here to unlock the dependent routes in the correct account context.'}
             </p>
           </div>
@@ -46,14 +49,18 @@ function BrandsPage() {
         <div className="mt-8 grid gap-4 md:grid-cols-3">
           <div className="rounded-[24px] border border-zinc-200/80 bg-white p-5">
             <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-              Mock brands
+              Backend brands
             </p>
             <p className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
-              {brands.length} available
+              {brandsStatus === 'loading'
+                ? 'Loading...'
+                : brandsStatus === 'error'
+                  ? 'Unavailable'
+                  : `${brands.length} available`}
             </p>
             <p className="mt-2 text-sm leading-6 text-zinc-600">
-              Frontend-only dataset for establishing brand selection and
-              context-dependent navigation.
+              Brand listing now comes from the backend mock contract instead of
+              hardcoded local mock data.
             </p>
           </div>
 
@@ -66,7 +73,7 @@ function BrandsPage() {
             </p>
             <p className="mt-2 text-sm leading-6 text-zinc-600">
               The selected brand is restored on refresh through localStorage in
-              the current browser.
+              the current browser after the backend brands list loads.
             </p>
           </div>
 
@@ -87,7 +94,56 @@ function BrandsPage() {
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.9fr)]">
         <div className="grid gap-4 md:grid-cols-2">
-          {brands.map((brand) => {
+          {brandsStatus === 'loading' ? (
+            <div className="md:col-span-2 rounded-[28px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)]">
+              <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
+                Backend mock API
+              </p>
+              <h2 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+                Loading brands
+              </h2>
+              <p className="mt-3 text-sm leading-7 text-zinc-600">
+                Fetching brand options from the backend mock contract so the
+                saved brand context can be restored safely.
+              </p>
+            </div>
+          ) : brandsStatus === 'error' ? (
+            <div className="md:col-span-2 rounded-[28px] border border-rose-200 bg-rose-50 p-6 shadow-[0_20px_55px_-42px_rgba(190,24,93,0.18)]">
+              <p className="text-[11px] uppercase tracking-[0.28em] text-rose-700">
+                Backend mock API
+              </p>
+              <h2 className="mt-3 text-2xl font-semibold tracking-tight text-rose-950">
+                Brands could not load
+              </h2>
+              <p className="mt-3 text-sm leading-7 text-rose-900">
+                {brandsError?.message ??
+                  'The backend mock API did not return the brand list.'}
+              </p>
+              <div className="mt-6 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={refreshBrands}
+                  className="inline-flex rounded-full border border-rose-900 bg-rose-900 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-rose-800"
+                >
+                  Retry brand load
+                </button>
+              </div>
+            </div>
+          ) : brands.length === 0 ? (
+            <div className="md:col-span-2 rounded-[28px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)]">
+              <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
+                Backend mock API
+              </p>
+              <h2 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
+                No brands are available yet
+              </h2>
+              <p className="mt-3 text-sm leading-7 text-zinc-600">
+                The backend mock contract returned an empty brand list, so there
+                is nothing to select yet.
+              </p>
+            </div>
+          ) : (
+            brands.map((brand) => {
             const isSelected = brand.id === selectedBrandId
 
             return (
@@ -97,19 +153,19 @@ function BrandsPage() {
                 onClick={() => selectBrand(brand.id)}
                 aria-pressed={isSelected}
                 className={[
-                  'group rounded-[28px] border p-6 text-left transition-all duration-200',
+                  'group relative overflow-hidden rounded-[28px] border p-6 text-left transition-all duration-200 hover:-translate-y-1',
                   isSelected
-                    ? 'border-zinc-950 bg-zinc-950 text-white shadow-[0_28px_70px_-50px_rgba(15,23,42,0.85)]'
-                    : 'border-zinc-200/80 bg-white/80 text-zinc-950 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)] hover:border-zinc-300 hover:bg-white',
+                    ? 'border-zinc-950 bg-zinc-950 text-white shadow-[0_30px_80px_-52px_rgba(15,23,42,0.88)] ring-1 ring-zinc-700'
+                    : 'border-zinc-200/80 bg-white/88 text-zinc-950 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)] hover:border-zinc-950/30 hover:bg-white hover:shadow-[0_26px_65px_-44px_rgba(15,23,42,0.42)]',
                 ].join(' ')}
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <p
-                      className={[
-                        'text-[11px] uppercase tracking-[0.28em]',
-                        isSelected ? 'text-zinc-400' : 'text-zinc-500',
-                      ].join(' ')}
+                    className={[
+                      'text-[11px] uppercase tracking-[0.28em]',
+                        isSelected ? 'text-zinc-300' : 'text-zinc-500',
+                    ].join(' ')}
                     >
                       {brand.vertical}
                     </p>
@@ -131,7 +187,7 @@ function BrandsPage() {
                       'shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium',
                       isSelected
                         ? 'border-white/10 bg-white/10 text-white'
-                        : 'border-zinc-200 bg-zinc-50 text-zinc-600',
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-700 group-hover:border-zinc-300 group-hover:bg-white',
                     ].join(' ')}
                   >
                     {isSelected ? 'Selected' : 'Available'}
@@ -167,7 +223,7 @@ function BrandsPage() {
                       Active campaigns
                     </p>
                     <p className="mt-2 text-sm font-medium tracking-tight">
-                      {brand.activeCampaigns} mock campaigns
+                      {brand.activeCampaigns} active campaigns
                     </p>
                   </div>
 
@@ -215,16 +271,17 @@ function BrandsPage() {
                   </p>
                   <span
                     className={[
-                      'text-sm font-medium',
+                      'text-sm font-semibold tracking-tight',
                       isSelected ? 'text-white' : 'text-zinc-950',
                     ].join(' ')}
                   >
-                    {isSelected ? 'Selected brand' : 'Select brand'}
+                    {isSelected ? 'Selected brand' : 'Click to select'}
                   </span>
                 </div>
               </button>
             )
-          })}
+            })
+          )}
         </div>
 
         <aside className="rounded-[28px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)]">
@@ -289,7 +346,7 @@ function BrandsPage() {
                 <button
                   type="button"
                   onClick={clearSelectedBrand}
-                  className="inline-flex rounded-full border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 transition-colors duration-200 hover:border-zinc-300 hover:text-zinc-950"
+                  className="inline-flex rounded-full border border-zinc-300 bg-zinc-50 px-4 py-2 text-sm font-medium text-zinc-950 transition-colors duration-200 hover:border-zinc-950/25 hover:bg-white"
                 >
                   Clear selection
                 </button>

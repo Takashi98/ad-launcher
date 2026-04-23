@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useState } from 'react'
-import { mockBrands } from './mock-brands.js'
+import { fetchBrands } from '../services/mock-contract-api.js'
 
 const BrandContext = createContext(null)
 const STORAGE_KEY = 'dfy-meta-ads-launcher:selected-brand-id'
@@ -11,23 +11,67 @@ function getStoredBrandId() {
   }
 
   try {
-    const storedBrandId = window.localStorage.getItem(STORAGE_KEY)
-
-    return mockBrands.some((brand) => brand.id === storedBrandId)
-      ? storedBrandId
-      : null
+    return window.localStorage.getItem(STORAGE_KEY)
   } catch {
     return null
   }
 }
 
 export function BrandProvider({ children }) {
-  const [selectedBrandId, setSelectedBrandId] = useState(getStoredBrandId)
+  const [storedSelectedBrandId, setStoredSelectedBrandId] =
+    useState(getStoredBrandId)
+  const [reloadToken, setReloadToken] = useState(0)
+  const [brandsState, setBrandsState] = useState({
+    items: [],
+    status: 'loading',
+    error: null,
+  })
+
+  const brands = brandsState.items
   const selectedBrand =
-    mockBrands.find((brand) => brand.id === selectedBrandId) ?? null
+    brands.find((brand) => brand.id === storedSelectedBrandId) ?? null
+  const selectedBrandId = selectedBrand?.id ?? null
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
+    const abortController = new AbortController()
+
+    async function loadBrands() {
+      setBrandsState({
+        items: [],
+        status: 'loading',
+        error: null,
+      })
+
+      try {
+        const response = await fetchBrands({ signal: abortController.signal })
+
+        setBrandsState({
+          items: response.items,
+          status: 'ready',
+          error: null,
+        })
+      } catch (error) {
+        if (abortController.signal.aborted) {
+          return
+        }
+
+        setBrandsState({
+          items: [],
+          status: 'error',
+          error,
+        })
+      }
+    }
+
+    loadBrands()
+
+    return () => {
+      abortController.abort()
+    }
+  }, [reloadToken])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || brandsState.status !== 'ready') {
       return
     }
 
@@ -40,22 +84,30 @@ export function BrandProvider({ children }) {
     } catch {
       // Ignore storage write failures so the UI still works locally.
     }
-  }, [selectedBrand])
+  }, [brandsState.status, selectedBrand])
 
   function selectBrand(brandId) {
-    setSelectedBrandId(
-      mockBrands.some((brand) => brand.id === brandId) ? brandId : null,
+    setStoredSelectedBrandId(
+      brands.some((brand) => brand.id === brandId) ? brandId : null,
     )
   }
 
   function clearSelectedBrand() {
-    setSelectedBrandId(null)
+    setStoredSelectedBrandId(null)
+  }
+
+  function refreshBrands() {
+    setReloadToken((currentValue) => currentValue + 1)
   }
 
   return (
     <BrandContext.Provider
       value={{
-        brands: mockBrands,
+        brands,
+        brandsError: brandsState.error,
+        brandsStatus: brandsState.status,
+        isLoadingBrands: brandsState.status === 'loading',
+        refreshBrands,
         selectedBrand,
         selectedBrandId,
         selectBrand,

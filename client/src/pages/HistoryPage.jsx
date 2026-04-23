@@ -48,7 +48,8 @@ function HistoryPage() {
     {
       label: 'Operational scope',
       value: `${selectedBrand.activeCampaigns} campaign contexts`,
-      caption: 'Placeholder count from the frontend mock dataset until real history is connected.',
+      caption:
+        'Current count based on the backend-connected brand context until real history is connected.',
     },
   ]
 

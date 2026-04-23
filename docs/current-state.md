@@ -39,17 +39,65 @@ DFY Meta Ads Launcher
 - Launcher shows a placeholder for the next step: ad asset and copy setup
 - frontend mock datasets now exist for brand-mapped Facebook Pages, Instagram accounts, and lead forms
 - Launcher now shows a real frontend setup form after brand, campaign, and ad sets are selected
-- Launcher includes context summary, identity setup, copy setup, CTA and destination setup, tracking placeholder inputs, local creative upload, and review block sections
+- Launcher includes context summary, identity setup, copy setup, CTA and destination setup, tracking placeholder inputs, uploaded creative handling, and review block sections
 - Launcher form state is preserved while navigating inside the app through shared frontend context
-- Launcher supports local image upload with preview cards and inferred format labels such as square (1:1) and portrait (4:5)
+- Launcher now uploads image creatives through the authenticated backend and shows Cloudinary-backed preview cards with inferred format labels such as square (1:1) and portrait (4:5)
 - Launcher clearly indicates that actual launch logic is not implemented yet
+- Launcher now validates required launch fields on the frontend before simulated submission
+- Launcher clearly distinguishes single launch mode vs bulk launch mode based on selected ad sets
+- Launcher includes a premium final launch review section with validation summary, payload preview, and submission controls
+- Launcher supports a dry-run simulated submit flow with blocked, loading, and success states
+- Launcher clearly indicates that real Meta launch is still not implemented
+- clickable selection cards now have clearer hover, pointer, and selected-state affordances
+- launcher form inputs, review panels, and disabled states have improved readability and contrast
+- launcher action buttons and review surfaces now have clearer enabled vs disabled visual separation
+- Express backend is now organized into modular app, config, routes, middleware, utils, and modules layers
+- versioned API routing now exists with `/api/v1/health`
+- backend env/config handling now exists for `PORT`, `CLIENT_ORIGIN`, `META_ACCESS_TOKEN`, and `META_AD_ACCOUNT_ID`
+- centralized backend not-found and JSON error handling now exists
+- backend mock contract routes now exist for brands, campaigns, ad sets, and launcher review under `/api/v1`
+- backend uses mock data sources for brand, campaign, ad-set, and launcher review contract responses
+- launcher review request validation now returns centralized JSON 4xx errors for missing or invalid fields
+- backend env/config handling now also includes `META_GRAPH_VERSION`
+- backend Meta read-only status endpoint now exists at `GET /api/v1/meta/status`
+- backend Meta read-only campaigns endpoint now exists at `GET /api/v1/meta/campaigns`
+- backend Meta read-only ad-sets endpoint now exists at `GET /api/v1/meta/adsets` with optional `campaignId` filtering
+- backend now normalizes Meta campaign and ad-set responses for future frontend use
+- backend now returns clean centralized JSON errors for missing Meta config, invalid tokens, and Meta permission failures
+- backend campaign and ad-set contract endpoints now support env-driven source switching between `mock` and `meta`
+- `GET /api/v1/campaigns?brandId=...` now preserves its existing response shape while sourcing either mock data or real Meta campaigns
+- `GET /api/v1/adsets?brandId=...&campaignId=...` now preserves its existing response shape while sourcing either mock data or real Meta ad sets
+- `GET /api/v1/campaigns?brandId=...` now enriches Meta-sourced campaigns with real last-3-days spend, leads, and cpl values when `DATA_SOURCE=meta`
+- backend now derives campaign `last3Days` values from Meta read-only insights while handling missing or partial insight rows safely
+- launcher review validation now uses the same provider-backed campaign and ad-set lookups as the contract endpoints
+- frontend brands now load from `GET /api/v1/brands`
+- frontend campaigns now load from `GET /api/v1/campaigns?brandId=...`
+- frontend ad sets now load from `GET /api/v1/adsets?brandId=...&campaignId=...`
+- frontend launcher dry-run review now posts to `POST /api/v1/launcher/review`
+- frontend selection persistence still works through localStorage after backend data loads
+- frontend now shows loading, empty, and API error states across brands, campaigns, ad sets, and launcher review
+- client now includes a configurable API base URL and local Vite proxy support for `/api`
+- backend brand-asset contract routes now exist for `GET /api/v1/brand-assets/pages`, `GET /api/v1/brand-assets/instagram-accounts`, and `GET /api/v1/brand-assets/lead-forms`
+- backend brand-asset routes now support the same `mock|meta` source switching pattern used by campaigns and ad sets
+- backend now reads real Meta promoted Pages, connected Instagram accounts, and lead forms while normalizing them for frontend-safe launcher identity use
+- launcher review validation now uses the backend brand-asset provider layer for Page, Instagram account, and lead-form checks
+- frontend launcher identity selects now load backend-driven Pages, Instagram accounts, and lead forms instead of frontend-local mock datasets
+- frontend launcher identity setup now includes per-asset loading, empty, and error states with retry support
+- backend auth routes now exist for `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, and `POST /api/v1/auth/logout`
+- backend now uses a simple env-backed internal auth user and signed local session token for MVP-safe protected access
+- backend now requires authentication for the main `/api/v1` app contract routes while keeping health public
+- backend assets routes now exist for authenticated launcher image upload at `POST /api/v1/assets/upload` and cleanup at `DELETE /api/v1/assets/:assetId`
+- backend now uploads launcher image creatives to Cloudinary and returns normalized frontend-safe asset metadata
+- frontend now has a premium login page for internal access
+- frontend now restores authenticated session state locally and verifies it against the backend before opening the app
+- frontend app routes are now protected and redirect unauthenticated users to login
+- frontend app shell now surfaces the authenticated internal user and supports logout without changing the existing shell structure
+- frontend launcher creative setup now uses backend-uploaded assets as the main preview path and shows uploading, warning, and failure feedback in place
 
 ## What is not built yet
-- auth
-- protected routes
 - backend brand model / database persistence
-- Meta API connection
-- real campaign fetching from backend or Meta
+- expanded Meta insights beyond the current campaign last-3-days summary
+- asset library page
 - single ad launch
 - bulk ad launch
 - launch history
@@ -63,11 +111,26 @@ DFY Meta Ads Launcher
 - localStorage for frontend campaign context persistence by brand
 - localStorage for frontend ad-set context persistence by brand and campaign
 - shared frontend launcher form context for in-app setup state preservation
-- local image preview handling in the Launcher form
+- backend-driven Cloudinary image upload and preview handling in the Launcher form
+- frontend launch validation and dry-run submission state
+- frontend payload preview foundation for future launch requests
+- frontend-backend mock API integration for brands, campaigns, ad sets, and launcher review
+- frontend-backend contract integration for launcher identity assets
+- frontend auth context, protected router entry, and local session persistence
 - Node.js
 - Express
+- modular Express API foundation with versioned routing and centralized error handling
+- backend mock contract foundation for brands, campaigns, ad sets, and launcher review
+- backend read-only Meta Graph integration for status, campaigns, and ad sets
+- env-driven source/provider switching for contract-backed campaign and ad-set endpoints
+- backend Meta last-3-days campaign insights enrichment for the campaign contract
+- backend brand-assets contract foundation for Pages, Instagram accounts, and lead forms
+- backend Meta read-only identity asset fetching for promoted Pages, connected Instagram accounts, and lead forms
+- backend env-backed auth module with signed session tokens and route protection
+- multer-based authenticated backend upload handling for image creatives
+- Cloudinary as the MVP creative asset storage provider
 - MongoDB planned
-- Meta Marketing API planned
+- Meta Marketing API read-only foundation added
 
 ## Notes
 - This is an internal DFY tool, not a full Meta Ads Manager replacement
@@ -79,7 +142,20 @@ DFY Meta Ads Launcher
 - Task 003 is complete for frontend campaign listing and recent performance foundation only
 - Task 004 is complete for frontend ad-set selection foundation only
 - Task 005 is complete for frontend ad asset and copy setup foundation only
-- No auth, backend integration, MongoDB, or Meta API work has been added yet
+- Task 006 is complete for frontend launch review and submission foundation only
+- Task 006A is complete for frontend UI polish and interaction fixes only
+- Task 007 is complete for backend foundation and API structure only
+- Task 008A is complete for backend mock contract foundation only
+- Task 008B is complete for frontend-backend mock integration only
+- Task 010 is complete for backend Meta read-only status, campaigns, and ad sets integration only
+- Task 011 is complete for backend source switching of campaigns and ad sets only
+- Task 012 is complete for Meta read-only campaign insights enrichment of the campaigns contract only
+- Task 013 is complete for Meta-backed launcher identity assets through backend contract routes only
+- Task 014 is complete for auth foundation and protected app entry only
+- Task 015 is complete for the creative asset upload foundation only
+- The current Meta-backed contract flow maps the selected frontend brand to the one configured Meta ad account for MVP-safe backend switching
+- No MongoDB, user persistence, or real launch logic has been added yet
+- The current auth layer is intentionally simple and env-backed so it can be replaced later without reshaping the frontend route flow
 
 ## Next recommended task
-Build the launch review and submission foundation for single and bulk ad launches
+Build the first real Meta launch write-contract foundation for single-ad submission

@@ -4,17 +4,18 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react'
 import { useBrandContext } from './brand-context.jsx'
 import { useCampaignContext } from './campaign-context.jsx'
 import { useAdSetContext } from './adset-context.jsx'
 import {
-  getFacebookPagesForBrand,
-  getInstagramAccountsForBrand,
-  getLeadFormsForBrand,
-} from '../data/mock-brand-assets.js'
+  fetchBrandInstagramAccounts,
+  fetchBrandLeadForms,
+  fetchBrandPages,
+  deleteCreativeAsset,
+  uploadCreativeAssets,
+} from '../services/mock-contract-api.js'
 
 const LauncherFormContext = createContext(null)
 
@@ -26,6 +27,18 @@ export const ctaOptions = [
   { value: 'APPLY_NOW', label: 'Apply now' },
 ]
 
+function getSelectedAsset(items, itemId) {
+  return items.find((item) => item.id === itemId) ?? null
+}
+
+function getLaunchMode(selectedAdSetCount) {
+  return selectedAdSetCount === 1 ? 'single' : 'bulk'
+}
+
+function getLaunchModeLabel(launchMode) {
+  return launchMode === 'single' ? 'Single launch mode' : 'Bulk launch mode'
+}
+
 function createSelectionKey(brandId, campaignId, adSetIds) {
   if (!brandId || !campaignId || adSetIds.length === 0) {
     return null
@@ -36,6 +49,203 @@ function createSelectionKey(brandId, campaignId, adSetIds) {
 
 function getDefaultAssetId(items) {
   return items.find((item) => item.status === 'active')?.id ?? items[0]?.id ?? ''
+}
+
+function getEmptyAssetState(status = 'idle') {
+  return {
+    items: [],
+    status,
+    error: null,
+  }
+}
+
+function createIdentityAssetsState(status = 'idle') {
+  return {
+    pages: getEmptyAssetState(status),
+    instagramAccounts: getEmptyAssetState(status),
+    leadForms: getEmptyAssetState(status),
+  }
+}
+
+function syncSelectedAssetId(currentValue, items, status) {
+  if (status !== 'ready') {
+    return currentValue
+  }
+
+  if (items.length === 0) {
+    return ''
+  }
+
+  return items.some((item) => item.id === currentValue)
+    ? currentValue
+    : getDefaultAssetId(items)
+}
+
+function getDestinationUrlState(destinationUrl) {
+  const trimmedValue = destinationUrl.trim()
+
+  if (!trimmedValue) {
+    return {
+      isValid: false,
+      guidance: 'Add the destination URL before running a dry launch.',
+    }
+  }
+
+  try {
+    const parsedUrl = new URL(trimmedValue)
+
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return {
+        isValid: false,
+        guidance: 'Use a full http or https destination URL.',
+      }
+    }
+
+    return {
+      isValid: true,
+      guidance: 'Destination URL is ready for the dry-run payload.',
+    }
+  } catch {
+    return {
+      isValid: false,
+      guidance: 'Use a valid full destination URL, for example https://brand.com/page.',
+    }
+  }
+}
+
+function buildValidationItems({
+  selectedBrand,
+  selectedCampaign,
+  selectedAdSetCount,
+  selectedFacebookPage,
+  selectedInstagramAccount,
+  selectedLeadForm,
+  formState,
+}) {
+  const destinationUrlState = getDestinationUrlState(formState.destinationUrl)
+
+  return [
+    {
+      field: 'brandId',
+      label: 'Selected brand',
+      isValid: Boolean(selectedBrand),
+      guidance: 'Choose a brand before entering the launch form.',
+    },
+    {
+      field: 'campaignId',
+      label: 'Selected campaign',
+      isValid: Boolean(selectedCampaign),
+      guidance: 'Choose the campaign that should receive the ad launch.',
+    },
+    {
+      field: 'adSetIds',
+      label: 'Selected ad sets',
+      isValid: selectedAdSetCount > 0,
+      guidance: 'Choose at least one ad set before launch review.',
+    },
+    {
+      field: 'identity.facebookPageId',
+      label: 'Facebook Page',
+      isValid: Boolean(selectedFacebookPage),
+      guidance: 'Select the Facebook Page that should own the ad identity.',
+    },
+    {
+      field: 'identity.instagramAccountId',
+      label: 'Instagram account',
+      isValid: Boolean(selectedInstagramAccount),
+      guidance: 'Select the Instagram account paired with this ad.',
+    },
+    {
+      field: 'identity.leadFormId',
+      label: 'Lead form',
+      isValid: Boolean(selectedLeadForm),
+      guidance: 'Select the lead form that matches the campaign intent.',
+    },
+    {
+      field: 'copy.adName',
+      label: 'Ad name',
+      isValid: Boolean(formState.adName.trim()),
+      guidance: 'Add an internal ad name before submission.',
+    },
+    {
+      field: 'copy.primaryText',
+      label: 'Primary text',
+      isValid: Boolean(formState.primaryText.trim()),
+      guidance: 'Add the primary body copy for the ad.',
+    },
+    {
+      field: 'copy.headline',
+      label: 'Headline',
+      isValid: Boolean(formState.headline.trim()),
+      guidance: 'Add the headline shown in the final review.',
+    },
+    {
+      field: 'destination.cta',
+      label: 'CTA',
+      isValid: Boolean(formState.cta),
+      guidance: 'Choose the CTA label for the launch payload.',
+    },
+    {
+      field: 'destination.url',
+      label: 'Destination URL',
+      isValid: destinationUrlState.isValid,
+      guidance: destinationUrlState.guidance,
+    },
+    {
+      field: 'creatives',
+      label: 'Uploaded creatives',
+      isValid: formState.creatives.length > 0,
+      guidance: 'Upload at least one image creative before submission.',
+    },
+  ]
+}
+
+function buildLaunchPayloadPreview({
+  selectedBrand,
+  selectedCampaign,
+  selectedAdSets,
+  selectedFacebookPage,
+  selectedInstagramAccount,
+  selectedLeadForm,
+  formState,
+}) {
+  return {
+    brandId: selectedBrand?.id ?? '',
+    campaignId: selectedCampaign?.id ?? '',
+    adSetIds: selectedAdSets.map((adSet) => adSet.id),
+    identity: {
+      facebookPageId: selectedFacebookPage?.id ?? '',
+      instagramAccountId: selectedInstagramAccount?.id ?? '',
+      leadFormId: selectedLeadForm?.id ?? '',
+    },
+    copy: {
+      adName: formState.adName.trim(),
+      primaryText: formState.primaryText.trim(),
+      headline: formState.headline.trim(),
+      description: formState.description.trim() || null,
+    },
+    destination: {
+      cta: formState.cta,
+      url: formState.destinationUrl.trim(),
+    },
+    tracking: {
+      utmSource: formState.utmSource.trim(),
+      utmMedium: formState.utmMedium.trim(),
+      utmCampaign: formState.utmCampaign.trim(),
+      utmContent: formState.utmContent.trim(),
+    },
+    creatives: formState.creatives.map((creative) => ({
+      id: creative.id,
+      name: creative.name,
+      format: creative.formatLabel,
+      fileSize: creative.fileSizeLabel,
+      secureUrl: creative.secureUrl,
+      provider: creative.provider,
+      width: creative.width,
+      height: creative.height,
+      bytes: creative.bytes,
+    })),
+  }
 }
 
 function buildDefaultForm({
@@ -62,124 +272,19 @@ function buildDefaultForm({
   }
 }
 
-function revokeCreativeUrls(creatives) {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  creatives.forEach((creative) => {
-    window.URL.revokeObjectURL(creative.previewUrl)
-  })
-}
-
-function formatFileSize(sizeInBytes) {
-  if (sizeInBytes >= 1024 * 1024) {
-    return `${(sizeInBytes / (1024 * 1024)).toFixed(1)} MB`
-  }
-
-  return `${Math.max(1, Math.round(sizeInBytes / 1024))} KB`
-}
-
-function getFormatLabel(width, height) {
-  if (!width || !height) {
-    return 'Local image'
-  }
-
-  const ratio = width / height
-
-  if (Math.abs(ratio - 1) <= 0.08) {
-    return 'Square (1:1)'
-  }
-
-  if (Math.abs(ratio - 0.8) <= 0.08) {
-    return 'Portrait (4:5)'
-  }
-
-  if (ratio > 1.05) {
-    return 'Landscape'
-  }
-
-  return 'Portrait'
-}
-
-function readImageDimensions(previewUrl) {
-  return new Promise((resolve, reject) => {
-    const image = new Image()
-
-    image.onload = () => {
-      resolve({
-        width: image.naturalWidth,
-        height: image.naturalHeight,
-      })
-    }
-
-    image.onerror = reject
-    image.src = previewUrl
-  })
-}
-
-async function buildCreativePreview(file) {
-  const previewUrl = window.URL.createObjectURL(file)
-
-  try {
-    const { width, height } = await readImageDimensions(previewUrl)
-
-    return {
-      id:
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${file.name}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      file,
-      name: file.name,
-      mimeType: file.type || 'image',
-      fileSizeLabel: formatFileSize(file.size),
-      width,
-      height,
-      formatLabel: getFormatLabel(width, height),
-      previewUrl,
-    }
-  } catch {
-    return {
-      id:
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${file.name}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      file,
-      name: file.name,
-      mimeType: file.type || 'image',
-      fileSizeLabel: formatFileSize(file.size),
-      width: null,
-      height: null,
-      formatLabel: 'Local image',
-      previewUrl,
-    }
-  }
-}
-
 export function LauncherFormProvider({ children }) {
-  const { selectedBrandId } = useBrandContext()
+  const { selectedBrand, selectedBrandId } = useBrandContext()
   const { selectedCampaign } = useCampaignContext()
-  const { selectedAdSetIds } = useAdSetContext()
-
-  const facebookPages = useMemo(
-    () => (selectedBrandId ? getFacebookPagesForBrand(selectedBrandId) : []),
-    [selectedBrandId],
-  )
-  const instagramAccounts = useMemo(
-    () =>
-      selectedBrandId ? getInstagramAccountsForBrand(selectedBrandId) : [],
-    [selectedBrandId],
-  )
-  const leadForms = useMemo(
-    () => (selectedBrandId ? getLeadFormsForBrand(selectedBrandId) : []),
-    [selectedBrandId],
-  )
+  const { selectedAdSetIds, selectedAdSets, selectedAdSetCount } = useAdSetContext()
   const currentSelectionKey = createSelectionKey(
     selectedBrandId,
     selectedCampaign?.id ?? null,
     selectedAdSetIds,
   )
-  const latestCreativesRef = useRef([])
+  const [identityReloadToken, setIdentityReloadToken] = useState(0)
+  const [identityAssetsState, setIdentityAssetsState] = useState(() =>
+    createIdentityAssetsState(),
+  )
   const [launcherFormState, setLauncherFormState] = useState(() => ({
     selectionKey: null,
     values: buildDefaultForm({
@@ -191,31 +296,124 @@ export function LauncherFormProvider({ children }) {
   }))
 
   useEffect(() => {
-    setLauncherFormState((currentState) => {
-      if (currentState.selectionKey === currentSelectionKey) {
-        return currentState
+    if (!selectedBrandId) {
+      return
+    }
+
+    const abortController = new AbortController()
+
+    async function loadIdentityAssets() {
+      setIdentityAssetsState(createIdentityAssetsState('loading'))
+
+      const [pagesResult, instagramResult, leadFormsResult] =
+        await Promise.allSettled([
+          fetchBrandPages(selectedBrandId, {
+            signal: abortController.signal,
+          }),
+          fetchBrandInstagramAccounts(selectedBrandId, {
+            signal: abortController.signal,
+          }),
+          fetchBrandLeadForms(selectedBrandId, {
+            signal: abortController.signal,
+          }),
+        ])
+
+      if (abortController.signal.aborted) {
+        return
       }
 
-      revokeCreativeUrls(currentState.values.creatives)
-      latestCreativesRef.current = []
+      setIdentityAssetsState({
+        pages:
+          pagesResult.status === 'fulfilled'
+            ? {
+                items: pagesResult.value.items,
+                status: 'ready',
+                error: null,
+              }
+            : {
+                items: [],
+                status: 'error',
+                error: pagesResult.reason,
+              },
+        instagramAccounts:
+          instagramResult.status === 'fulfilled'
+            ? {
+                items: instagramResult.value.items,
+                status: 'ready',
+                error: null,
+              }
+            : {
+                items: [],
+                status: 'error',
+                error: instagramResult.reason,
+              },
+        leadForms:
+          leadFormsResult.status === 'fulfilled'
+            ? {
+                items: leadFormsResult.value.items,
+                status: 'ready',
+                error: null,
+              }
+            : {
+                items: [],
+                status: 'error',
+                error: leadFormsResult.reason,
+              },
+      })
+    }
 
-      return {
-        selectionKey: currentSelectionKey,
-        values: currentSelectionKey
-          ? buildDefaultForm({
-              facebookPages,
-              instagramAccounts,
-              leadForms,
-              selectedCampaign,
-            })
-          : buildDefaultForm({
-              facebookPages: [],
-              instagramAccounts: [],
-              leadForms: [],
-              selectedCampaign: null,
-            }),
+    loadIdentityAssets()
+
+    return () => {
+      abortController.abort()
+    }
+  }, [selectedBrandId, identityReloadToken])
+
+  const facebookPages = identityAssetsState.pages.items
+  const instagramAccounts = identityAssetsState.instagramAccounts.items
+  const leadForms = identityAssetsState.leadForms.items
+  const facebookPagesStatus = identityAssetsState.pages.status
+  const instagramAccountsStatus = identityAssetsState.instagramAccounts.status
+  const leadFormsStatus = identityAssetsState.leadForms.status
+  const facebookPagesError = identityAssetsState.pages.error
+  const instagramAccountsError = identityAssetsState.instagramAccounts.error
+  const leadFormsError = identityAssetsState.leadForms.error
+
+  useEffect(() => {
+    let isCancelled = false
+
+    Promise.resolve().then(() => {
+      if (isCancelled) {
+        return
       }
+
+      setLauncherFormState((currentState) => {
+        if (currentState.selectionKey === currentSelectionKey) {
+          return currentState
+        }
+
+        return {
+          selectionKey: currentSelectionKey,
+          values: currentSelectionKey
+            ? buildDefaultForm({
+                facebookPages,
+                instagramAccounts,
+                leadForms,
+                selectedCampaign,
+              })
+            : buildDefaultForm({
+                facebookPages: [],
+                instagramAccounts: [],
+                leadForms: [],
+                selectedCampaign: null,
+              }),
+        }
+      })
     })
+
+    return () => {
+      isCancelled = true
+    }
   }, [
     currentSelectionKey,
     facebookPages,
@@ -223,17 +421,6 @@ export function LauncherFormProvider({ children }) {
     leadForms,
     selectedCampaign,
   ])
-
-  useEffect(() => {
-    latestCreativesRef.current = launcherFormState.values.creatives
-  }, [launcherFormState.values.creatives])
-
-  useEffect(
-    () => () => {
-      revokeCreativeUrls(latestCreativesRef.current)
-    },
-    [],
-  )
 
   function updateField(fieldName, value) {
     setLauncherFormState((currentState) => {
@@ -253,26 +440,31 @@ export function LauncherFormProvider({ children }) {
 
   async function addCreatives(fileList) {
     if (!currentSelectionKey) {
-      return { addedCount: 0, skippedCount: 0 }
+      return { addedCount: 0, skippedCount: 0, failedCount: 0, failedItems: [] }
     }
 
-    const imageFiles = Array.from(fileList).filter((file) =>
+    const allFiles = Array.from(fileList)
+    const imageFiles = allFiles.filter((file) =>
       file.type.startsWith('image/'),
     )
-    const skippedCount = fileList.length - imageFiles.length
+    const skippedCount = allFiles.length - imageFiles.length
 
     if (imageFiles.length === 0) {
-      return { addedCount: 0, skippedCount }
+      return { addedCount: 0, skippedCount, failedCount: 0, failedItems: [] }
     }
 
     const activeSelectionKey = currentSelectionKey
-    const nextCreatives = await Promise.all(
-      imageFiles.map((file) => buildCreativePreview(file)),
-    )
+    let uploadResult
+
+    try {
+      uploadResult = await uploadCreativeAssets(imageFiles)
+    } catch (error) {
+      error.skippedCount = skippedCount
+      throw error
+    }
 
     setLauncherFormState((currentState) => {
       if (currentState.selectionKey !== activeSelectionKey) {
-        revokeCreativeUrls(nextCreatives)
         return currentState
       }
 
@@ -280,25 +472,30 @@ export function LauncherFormProvider({ children }) {
         ...currentState,
         values: {
           ...currentState.values,
-          creatives: [...currentState.values.creatives, ...nextCreatives],
+          creatives: [...currentState.values.creatives, ...uploadResult.items],
         },
       }
     })
 
-    return { addedCount: nextCreatives.length, skippedCount }
+    return {
+      addedCount: uploadResult.items.length,
+      skippedCount,
+      failedCount: uploadResult.errors.length,
+      failedItems: uploadResult.errors,
+    }
   }
 
-  function removeCreative(creativeId) {
+  async function removeCreative(creativeId) {
+    let removedCreative = null
+
     setLauncherFormState((currentState) => {
-      const creativeToRemove = currentState.values.creatives.find(
+      removedCreative = currentState.values.creatives.find(
         (creative) => creative.id === creativeId,
       )
 
-      if (!creativeToRemove) {
+      if (!removedCreative) {
         return currentState
       }
-
-      revokeCreativeUrls([creativeToRemove])
 
       return {
         ...currentState,
@@ -310,13 +507,37 @@ export function LauncherFormProvider({ children }) {
         },
       }
     })
+
+    if (!removedCreative || !removedCreative.id || removedCreative.provider !== 'cloudinary') {
+      return {
+        removed: Boolean(removedCreative),
+        deleted: false,
+        deleteStatus: 'skipped',
+        error: null,
+      }
+    }
+
+    try {
+      const result = await deleteCreativeAsset(removedCreative.id)
+
+      return {
+        removed: true,
+        deleted: result.deleted,
+        deleteStatus: result.status,
+        error: null,
+      }
+    } catch (error) {
+      return {
+        removed: true,
+        deleted: false,
+        deleteStatus: 'failed',
+        error,
+      }
+    }
   }
 
   function resetForm() {
-    setLauncherFormState((currentState) => {
-      revokeCreativeUrls(currentState.values.creatives)
-      latestCreativesRef.current = []
-
+    setLauncherFormState(() => {
       return {
         selectionKey: currentSelectionKey,
         values: currentSelectionKey
@@ -336,14 +557,130 @@ export function LauncherFormProvider({ children }) {
     })
   }
 
+  function refreshIdentityAssets() {
+    setIdentityReloadToken((currentValue) => currentValue + 1)
+  }
+
+  const resolvedFacebookPageId = useMemo(
+    () =>
+      syncSelectedAssetId(
+        launcherFormState.values.facebookPageId,
+        facebookPages,
+        facebookPagesStatus,
+      ),
+    [facebookPages, facebookPagesStatus, launcherFormState.values.facebookPageId],
+  )
+  const resolvedInstagramAccountId = useMemo(
+    () =>
+      syncSelectedAssetId(
+        launcherFormState.values.instagramAccountId,
+        instagramAccounts,
+        instagramAccountsStatus,
+      ),
+    [
+      instagramAccounts,
+      instagramAccountsStatus,
+      launcherFormState.values.instagramAccountId,
+    ],
+  )
+  const resolvedLeadFormId = useMemo(
+    () =>
+      syncSelectedAssetId(
+        launcherFormState.values.leadFormId,
+        leadForms,
+        leadFormsStatus,
+      ),
+    [leadForms, leadFormsStatus, launcherFormState.values.leadFormId],
+  )
+  const selectedFacebookPage = useMemo(
+    () => getSelectedAsset(facebookPages, resolvedFacebookPageId),
+    [facebookPages, resolvedFacebookPageId],
+  )
+  const selectedInstagramAccount = useMemo(
+    () =>
+      getSelectedAsset(
+        instagramAccounts,
+        resolvedInstagramAccountId,
+      ),
+    [instagramAccounts, resolvedInstagramAccountId],
+  )
+  const selectedLeadForm = useMemo(
+    () => getSelectedAsset(leadForms, resolvedLeadFormId),
+    [leadForms, resolvedLeadFormId],
+  )
+  const launchMode = getLaunchMode(selectedAdSetCount)
+  const validationItems = useMemo(
+    () =>
+      buildValidationItems({
+        selectedBrand,
+        selectedCampaign,
+        selectedAdSetCount,
+        selectedFacebookPage,
+        selectedInstagramAccount,
+        selectedLeadForm,
+        formState: launcherFormState.values,
+      }),
+    [
+      selectedBrand,
+      selectedCampaign,
+      selectedAdSetCount,
+      selectedFacebookPage,
+      selectedInstagramAccount,
+      selectedLeadForm,
+      launcherFormState.values,
+    ],
+  )
+  const validationErrors = validationItems.filter((item) => !item.isValid)
+  const isLaunchReady = validationErrors.length === 0
+  const launchPayloadPreview = useMemo(
+    () =>
+      buildLaunchPayloadPreview({
+        selectedBrand,
+        selectedCampaign,
+        selectedAdSets,
+        selectedFacebookPage,
+        selectedInstagramAccount,
+        selectedLeadForm,
+        formState: launcherFormState.values,
+      }),
+    [
+      selectedBrand,
+      selectedCampaign,
+      selectedAdSets,
+      selectedFacebookPage,
+      selectedInstagramAccount,
+      selectedLeadForm,
+      launcherFormState.values,
+    ],
+  )
+
   return (
     <LauncherFormContext.Provider
       value={{
         facebookPages,
+        facebookPagesError,
+        facebookPagesStatus,
         instagramAccounts,
+        instagramAccountsError,
+        instagramAccountsStatus,
         leadForms,
+        leadFormsError,
+        leadFormsStatus,
+        refreshIdentityAssets,
         ctaOptions,
         formState: launcherFormState.values,
+        resolvedFacebookPageId,
+        resolvedInstagramAccountId,
+        resolvedLeadFormId,
+        selectedFacebookPage,
+        selectedInstagramAccount,
+        selectedLeadForm,
+        launchMode,
+        launchModeLabel: getLaunchModeLabel(launchMode),
+        validationItems,
+        validationErrors,
+        isLaunchReady,
+        launchPayloadPreview,
         updateField,
         addCreatives,
         removeCreative,

@@ -17,7 +17,7 @@ function LauncherSection({ eyebrow, title, description, children, aside }) {
         {aside ? <div className="xl:max-w-sm">{aside}</div> : null}
       </div>
 
-      <div className="mt-8">{children}</div>
+      <div className="mt-8 border-t border-zinc-200/70 pt-8">{children}</div>
     </section>
   )
 }

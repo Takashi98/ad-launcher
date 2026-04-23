@@ -1,20 +1,18 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { useBrandContext } from './brand-context.jsx'
 import { useCampaignContext } from './campaign-context.jsx'
-import { getCampaignById, isCampaignSelectable } from '../data/mock-campaigns.js'
-import {
-  getAdSetById,
-  getAdSetsForCampaign,
-  isAdSetSelectable,
-  mockAdSets,
-} from '../data/mock-adsets.js'
+import { fetchAdSets } from '../services/mock-contract-api.js'
 
 const AdSetContext = createContext(null)
 const STORAGE_KEY = 'dfy-meta-ads-launcher:selected-adsets-by-brand-campaign'
 
 function getSelectionKey(brandId, campaignId) {
   return `${brandId}::${campaignId}`
+}
+
+function isAdSetSelectable(adSet) {
+  return adSet?.status === 'active'
 }
 
 function readStoredAdSetSelections() {
@@ -41,140 +39,227 @@ function readStoredAdSetSelections() {
   }
 }
 
-function sanitizeAdSetSelections(selectionMap) {
-  return Object.fromEntries(
-    Object.entries(selectionMap)
-      .map(([selectionKey, adSetIds]) => {
-        const [brandId, campaignId] = selectionKey.split('::')
-        const campaign = getCampaignById(campaignId)
+function sanitizeSelectionForKey(selectionMap, selectionKey, adSets) {
+  if (!selectionKey) {
+    return selectionMap
+  }
 
-        if (
-          !brandId ||
-          !campaignId ||
-          !campaign ||
-          campaign.brandId !== brandId ||
-          !isCampaignSelectable(campaign) ||
-          !Array.isArray(adSetIds)
-        ) {
-          return null
-        }
+  const currentIds = Array.isArray(selectionMap[selectionKey])
+    ? selectionMap[selectionKey]
+    : []
+  const validIds = Array.from(new Set(currentIds)).filter((adSetId) => {
+    const adSet = adSets.find((currentAdSet) => currentAdSet.id === adSetId)
+    return Boolean(adSet && isAdSetSelectable(adSet))
+  })
 
-        const validAdSetIds = Array.from(new Set(adSetIds)).filter((adSetId) => {
-          const adSet = getAdSetById(adSetId)
+  if (
+    validIds.length === currentIds.length &&
+    validIds.every((value, index) => value === currentIds[index])
+  ) {
+    return selectionMap
+  }
 
-          return (
-            adSet?.brandId === brandId &&
-            adSet.campaignId === campaignId &&
-            isAdSetSelectable(adSet)
-          )
-        })
+  const nextSelections = { ...selectionMap }
 
-        return validAdSetIds.length > 0 ? [selectionKey, validAdSetIds] : null
-      })
-      .filter(Boolean),
-  )
+  if (validIds.length > 0) {
+    nextSelections[selectionKey] = validIds
+  } else {
+    delete nextSelections[selectionKey]
+  }
+
+  return nextSelections
 }
 
 export function AdSetProvider({ children }) {
   const { selectedBrandId } = useBrandContext()
   const { selectedCampaignId } = useCampaignContext()
-  const [selectedAdSetsByContext, setSelectedAdSetsByContext] = useState(() =>
-    sanitizeAdSetSelections(readStoredAdSetSelections()),
+  const [reloadToken, setReloadToken] = useState(0)
+  const [selectedAdSetsByContext, setSelectedAdSetsByContext] = useState(
+    readStoredAdSetSelections,
   )
-  const sanitizedSelectedAdSetsByContext = sanitizeAdSetSelections(
-    selectedAdSetsByContext,
-  )
+  const [adSetsState, setAdSetsState] = useState({
+    brandId: null,
+    campaignId: null,
+    items: [],
+    status: 'idle',
+    error: null,
+  })
 
   const selectionKey =
     selectedBrandId && selectedCampaignId
       ? getSelectionKey(selectedBrandId, selectedCampaignId)
       : null
-  const campaignAdSets =
-    selectedBrandId && selectedCampaignId
-      ? getAdSetsForCampaign(selectedBrandId, selectedCampaignId)
-      : []
-  const storedSelectedAdSetIds = selectionKey
-    ? sanitizedSelectedAdSetsByContext[selectionKey] ?? []
-    : []
-  const selectedAdSets = campaignAdSets.filter((adSet) =>
-    storedSelectedAdSetIds.includes(adSet.id),
-  )
 
   useEffect(() => {
-    const sanitizedSelections = sanitizeAdSetSelections(selectedAdSetsByContext)
+    if (!selectedBrandId || !selectedCampaignId) {
+      return
+    }
 
+    const abortController = new AbortController()
+
+    async function loadAdSets() {
+      setAdSetsState({
+        brandId: selectedBrandId,
+        campaignId: selectedCampaignId,
+        items: [],
+        status: 'loading',
+        error: null,
+      })
+
+      try {
+        const response = await fetchAdSets(selectedBrandId, selectedCampaignId, {
+          signal: abortController.signal,
+        })
+
+        setAdSetsState({
+          brandId: selectedBrandId,
+          campaignId: selectedCampaignId,
+          items: response.items,
+          status: 'ready',
+          error: null,
+        })
+
+        setSelectedAdSetsByContext((currentSelections) =>
+          sanitizeSelectionForKey(
+            currentSelections,
+            selectionKey,
+            response.items,
+          ),
+        )
+      } catch (error) {
+        if (abortController.signal.aborted) {
+          return
+        }
+
+        setAdSetsState({
+          brandId: selectedBrandId,
+          campaignId: selectedCampaignId,
+          items: [],
+          status: 'error',
+          error,
+        })
+      }
+    }
+
+    loadAdSets()
+
+    return () => {
+      abortController.abort()
+    }
+  }, [selectedBrandId, selectedCampaignId, selectionKey, reloadToken])
+
+  useEffect(() => {
     try {
       if (typeof window !== 'undefined') {
         window.localStorage.setItem(
           STORAGE_KEY,
-          JSON.stringify(sanitizedSelections),
+          JSON.stringify(selectedAdSetsByContext),
         )
       }
     } catch {
       // Ignore storage write failures so the UI still works locally.
     }
-  }, [selectedAdSetsByContext, selectedBrandId, selectedCampaignId])
+  }, [selectedAdSetsByContext])
 
-  function toggleAdSetSelection(adSetId) {
-    if (!selectionKey) {
-      return
-    }
+  const campaignAdSets = useMemo(
+    () =>
+      adSetsState.brandId === selectedBrandId &&
+      adSetsState.campaignId === selectedCampaignId
+        ? adSetsState.items
+        : [],
+    [
+      adSetsState.brandId,
+      adSetsState.campaignId,
+      adSetsState.items,
+      selectedBrandId,
+      selectedCampaignId,
+    ],
+  )
+  const adSetsStatus =
+    !selectedBrandId ||
+    !selectedCampaignId ||
+    (adSetsState.brandId === selectedBrandId &&
+      adSetsState.campaignId === selectedCampaignId)
+      ? adSetsState.status
+      : 'loading'
+  const adSetsError =
+    adSetsState.brandId === selectedBrandId &&
+    adSetsState.campaignId === selectedCampaignId
+      ? adSetsState.error
+      : null
+  const storedSelectedAdSetIds = selectionKey
+    ? selectedAdSetsByContext[selectionKey] ?? []
+    : []
+  const selectedAdSets = campaignAdSets.filter((adSet) =>
+    storedSelectedAdSetIds.includes(adSet.id),
+  )
 
-    const adSet = getAdSetById(adSetId)
+  const value = useMemo(
+    () => ({
+      adSets: campaignAdSets,
+      adSetsError,
+      adSetsStatus,
+      campaignAdSets,
+      clearSelectedAdSets: () => {
+        if (!selectionKey) {
+          return
+        }
 
-    if (
-      !adSet ||
-      adSet.brandId !== selectedBrandId ||
-      adSet.campaignId !== selectedCampaignId ||
-      !isAdSetSelectable(adSet)
-    ) {
-      return
-    }
+        setSelectedAdSetsByContext((currentSelections) => {
+          const nextSelections = { ...currentSelections }
+          delete nextSelections[selectionKey]
+          return nextSelections
+        })
+      },
+      isLoadingAdSets: adSetsStatus === 'loading',
+      refreshAdSets: () => {
+        setReloadToken((currentValue) => currentValue + 1)
+      },
+      selectedAdSetCount: selectedAdSets.length,
+      selectedAdSetIds: selectedAdSets.map((adSet) => adSet.id),
+      selectedAdSets,
+      toggleAdSetSelection: (adSetId) => {
+        if (!selectionKey) {
+          return
+        }
 
-    setSelectedAdSetsByContext((currentSelections) => {
-      const nextSelections = { ...currentSelections }
-      const currentIds = nextSelections[selectionKey] ?? []
-      const hasAdSet = currentIds.includes(adSetId)
-      const nextIds = hasAdSet
-        ? currentIds.filter((currentId) => currentId !== adSetId)
-        : [...currentIds, adSetId]
+        const adSet = campaignAdSets.find(
+          (currentAdSet) => currentAdSet.id === adSetId,
+        )
 
-      if (nextIds.length > 0) {
-        nextSelections[selectionKey] = nextIds
-      } else {
-        delete nextSelections[selectionKey]
-      }
+        if (!adSet || !isAdSetSelectable(adSet)) {
+          return
+        }
 
-      return nextSelections
-    })
-  }
+        setSelectedAdSetsByContext((currentSelections) => {
+          const nextSelections = { ...currentSelections }
+          const currentIds = nextSelections[selectionKey] ?? []
+          const hasAdSet = currentIds.includes(adSetId)
+          const nextIds = hasAdSet
+            ? currentIds.filter((currentId) => currentId !== adSetId)
+            : [...currentIds, adSetId]
 
-  function clearSelectedAdSets() {
-    if (!selectionKey) {
-      return
-    }
+          if (nextIds.length > 0) {
+            nextSelections[selectionKey] = nextIds
+          } else {
+            delete nextSelections[selectionKey]
+          }
 
-    setSelectedAdSetsByContext((currentSelections) => {
-      const nextSelections = { ...currentSelections }
-      delete nextSelections[selectionKey]
-      return nextSelections
-    })
-  }
+          return nextSelections
+        })
+      },
+    }),
+    [
+      adSetsError,
+      adSetsStatus,
+      campaignAdSets,
+      selectedAdSets,
+      selectionKey,
+    ],
+  )
 
   return (
-    <AdSetContext.Provider
-      value={{
-        adSets: mockAdSets,
-        campaignAdSets,
-        selectedAdSetIds: selectedAdSets.map((adSet) => adSet.id),
-        selectedAdSets,
-        selectedAdSetCount: selectedAdSets.length,
-        toggleAdSetSelection,
-        clearSelectedAdSets,
-      }}
-    >
-      {children}
-    </AdSetContext.Provider>
+    <AdSetContext.Provider value={value}>{children}</AdSetContext.Provider>
   )
 }
 
