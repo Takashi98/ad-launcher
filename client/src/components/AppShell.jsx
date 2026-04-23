@@ -6,7 +6,7 @@ import { useCampaignContext } from '../app/campaign-context.jsx'
 import { useAdSetContext } from '../app/adset-context.jsx'
 import {
   getActiveNavigationItem,
-  navigationItems,
+  getNavigationItemsForUser,
 } from '../app/navigation.js'
 
 function getDesktopNavClasses(isActive) {
@@ -29,9 +29,16 @@ function getMobileNavClasses(isActive) {
 
 function AppShell() {
   const location = useLocation()
-  const activeItem = getActiveNavigationItem(location.pathname)
-  const { currentUser, logout } = useAuthContext()
-  const { selectedBrand } = useBrandContext()
+  const {
+    currentUser,
+    currentUserRoleLabel,
+    canUseLauncherActions,
+    isAdmin,
+    logout,
+  } = useAuthContext()
+  const availableNavigationItems = getNavigationItemsForUser(currentUser)
+  const activeItem = getActiveNavigationItem(location.pathname, currentUser)
+  const { hasAccessibleBrands, selectedBrand } = useBrandContext()
   const { selectedCampaign } = useCampaignContext()
   const { selectedAdSetCount } = useAdSetContext()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
@@ -79,7 +86,7 @@ function AppShell() {
           </div>
 
           <nav className="mt-8 flex flex-col gap-2">
-            {navigationItems.map((item, index) => (
+            {availableNavigationItems.map((item, index) => (
               <NavLink
                 key={item.to}
                 to={item.to}
@@ -129,6 +136,11 @@ function AppShell() {
                 <p className="mt-1 text-sm leading-6 text-zinc-400">
                   {currentUser?.email ?? 'internal@doneforyou'}
                 </p>
+                {currentUserRoleLabel ? (
+                  <span className="mt-3 inline-flex rounded-full border border-white/10 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300">
+                    {currentUserRoleLabel}
+                  </span>
+                ) : null}
               </div>
 
               <button
@@ -147,7 +159,7 @@ function AppShell() {
               Brand context
             </p>
 
-            {selectedBrand ? (
+                {selectedBrand ? (
               <>
                 <p className="mt-3 text-base font-medium text-white">
                   {selectedBrand.name}
@@ -221,14 +233,15 @@ function AppShell() {
                   No brand selected
                 </p>
                 <p className="mt-2 text-sm leading-6 text-zinc-400">
-                  Choose a brand first to unlock campaign review, launcher
-                  steps, and history in the correct account context.
+                  {hasAccessibleBrands
+                    ? 'Choose a brand first to unlock campaign review, launcher steps, and history in the correct account context.'
+                    : 'This session does not currently have any assigned brand access, so the rest of the app stays scoped down safely.'}
                 </p>
                 <Link
                   to="/brands"
                   className="mt-5 inline-flex rounded-full border border-white/10 bg-white px-4 py-2 text-sm font-medium text-zinc-950 transition-colors duration-200 hover:bg-zinc-100"
                 >
-                  Choose brand
+                  {hasAccessibleBrands ? 'Choose brand' : 'Review brand access'}
                 </Link>
               </>
             )}
@@ -265,6 +278,23 @@ function AppShell() {
                       <span className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600">
                         {currentUser.name}
                       </span>
+                      {currentUserRoleLabel ? (
+                        <span className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600">
+                          {currentUserRoleLabel}
+                        </span>
+                      ) : null}
+                      <span
+                        className={[
+                          'rounded-full border px-3 py-1.5 text-xs font-medium',
+                          canUseLauncherActions
+                            ? 'border-zinc-200 bg-white text-zinc-600'
+                            : 'border-amber-200 bg-amber-50 text-amber-700',
+                        ].join(' ')}
+                      >
+                        {canUseLauncherActions
+                          ? 'Launcher enabled'
+                          : 'Launcher read-only'}
+                      </span>
                       <button
                         type="button"
                         onClick={handleLogout}
@@ -278,6 +308,11 @@ function AppShell() {
                   <span className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600">
                     Premium shell
                   </span>
+                  {isAdmin ? (
+                    <span className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600">
+                      Admin tools enabled
+                    </span>
+                  ) : null}
 
                   {selectedBrand ? (
                     <>
@@ -310,7 +345,7 @@ function AppShell() {
               </div>
 
               <nav className="mt-5 flex gap-2 overflow-x-auto pb-1 lg:hidden">
-                {navigationItems.map((item) => (
+                {availableNavigationItems.map((item) => (
                   <NavLink
                     key={item.to}
                     to={item.to}

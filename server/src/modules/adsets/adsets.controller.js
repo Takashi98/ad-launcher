@@ -6,7 +6,7 @@ async function listAdSets(req, res) {
     data: await adSetsService.listAdSets({
       brandId: req.query.brandId,
       campaignId: req.query.campaignId
-    })
+    }, req.auth?.user)
   });
 }
 

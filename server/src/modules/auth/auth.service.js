@@ -2,19 +2,15 @@ const crypto = require("crypto");
 
 const config = require("../../config/env");
 const AppError = require("../../utils/app-error");
+const { LAUNCH_CONFIRMATION_TEXT } = require("../launcher/launcher.data");
+const {
+  findUserByEmail,
+  findUserById,
+  normalizeEmail,
+  verifyPassword
+} = require("../users/users.service");
 
-function normalizeEmail(value) {
-  return String(value || "").trim().toLowerCase();
-}
-
-function getInternalUserConfig() {
-  return {
-    email: normalizeEmail(config.authUserEmail),
-    password: String(config.authUserPassword || ""),
-    name: String(config.authUserName || "DFY Internal Admin").trim(),
-    role: String(config.authUserRole || "internal-admin").trim()
-  };
-}
+const revokedSessionTokens = new Map();
 
 function getSessionSecret() {
   return String(config.authSessionSecret || "").trim();
@@ -28,9 +24,9 @@ function getSessionDurationMs() {
 
 function buildUserResponse(userConfig) {
   return {
-    email: userConfig.email,
-    name: userConfig.name,
-    role: userConfig.role
+    email: normalizeEmail(userConfig?.email),
+    name: String(userConfig?.name || "").trim(),
+    role: String(userConfig?.role || "").trim()
   };
 }
 
@@ -67,14 +63,51 @@ function buildSessionResponse({ token, expiresAt }) {
   };
 }
 
+function buildAppCapabilities() {
+  return {
+    launchWriteEnabled: config.launchWriteEnabled,
+    launchConfirmationText: LAUNCH_CONFIRMATION_TEXT
+  };
+}
+
 function buildAuthResponse({ token, expiresAt, user }) {
   return {
     user: buildUserResponse(user),
     session: buildSessionResponse({
       token,
       expiresAt
-    })
+    }),
+    capabilities: buildAppCapabilities()
   };
+}
+
+function purgeExpiredRevokedTokens() {
+  const now = Date.now();
+
+  revokedSessionTokens.forEach((expiresAt, token) => {
+    if (!expiresAt || expiresAt <= now) {
+      revokedSessionTokens.delete(token);
+    }
+  });
+}
+
+function revokeSessionToken(token, expiresAt) {
+  if (!token) {
+    return;
+  }
+
+  purgeExpiredRevokedTokens();
+  revokedSessionTokens.set(token, expiresAt || Date.now());
+}
+
+function assertSessionTokenNotRevoked(token) {
+  purgeExpiredRevokedTokens();
+
+  if (revokedSessionTokens.has(token)) {
+    throw new AppError(401, "Session token has been logged out.", {
+      code: "AUTH_SESSION_REVOKED"
+    });
+  }
 }
 
 function extractBearerToken(authorizationHeader) {
@@ -91,6 +124,7 @@ function createSessionToken(userConfig) {
   const issuedAt = Date.now();
   const expiresAt = issuedAt + getSessionDurationMs();
   const encodedPayload = encodePayload({
+    userId: String(userConfig.id || ""),
     email: userConfig.email,
     name: userConfig.name,
     role: userConfig.role,
@@ -105,7 +139,27 @@ function createSessionToken(userConfig) {
   };
 }
 
-function verifySessionToken(token) {
+async function resolveSessionUser(payload) {
+  const sessionUser =
+    (payload?.userId && (await findUserById(payload.userId))) ||
+    (payload?.email && (await findUserByEmail(payload.email)));
+
+  if (!sessionUser) {
+    throw new AppError(401, "Session token is invalid.", {
+      code: "AUTH_INVALID_SESSION"
+    });
+  }
+
+  if (!sessionUser.isActive) {
+    throw new AppError(403, "User account is inactive.", {
+      code: "AUTH_ACCOUNT_INACTIVE"
+    });
+  }
+
+  return sessionUser;
+}
+
+async function verifySessionToken(token) {
   const normalizedToken = String(token || "").trim();
 
   if (!normalizedToken) {
@@ -138,18 +192,13 @@ function verifySessionToken(token) {
     });
   }
 
-  const internalUser = getInternalUserConfig();
-
-  if (normalizeEmail(payload.email) !== internalUser.email) {
-    throw new AppError(401, "Session token is invalid.", {
-      code: "AUTH_INVALID_SESSION"
-    });
-  }
+  assertSessionTokenNotRevoked(normalizedToken);
+  const user = await resolveSessionUser(payload);
 
   return {
     token: normalizedToken,
     expiresAt: payload.exp,
-    user: internalUser
+    user
   };
 }
 
@@ -203,38 +252,61 @@ function validateLoginRequest(body) {
 
 async function login(body) {
   const credentials = validateLoginRequest(body);
-  const internalUser = getInternalUserConfig();
+  const user = await findUserByEmail(credentials.email, {
+    includePasswordHash: true
+  });
 
-  if (
-    credentials.email !== internalUser.email ||
-    credentials.password !== internalUser.password
-  ) {
+  if (!user) {
     throw new AppError(401, "Email or password is incorrect.", {
       code: "AUTH_INVALID_CREDENTIALS"
     });
   }
 
-  const session = createSessionToken(internalUser);
+  if (!user.isActive) {
+    throw new AppError(403, "User account is inactive.", {
+      code: "AUTH_ACCOUNT_INACTIVE"
+    });
+  }
+
+  const passwordMatches = await verifyPassword(
+    credentials.password,
+    user.passwordHash
+  );
+
+  if (!passwordMatches) {
+    throw new AppError(401, "Email or password is incorrect.", {
+      code: "AUTH_INVALID_CREDENTIALS"
+    });
+  }
+
+  const session = createSessionToken(user);
 
   return buildAuthResponse({
     token: session.token,
     expiresAt: session.expiresAt,
-    user: internalUser
+    user
   });
 }
 
 async function getCurrentSession(authorizationHeader) {
-  const session = verifySessionToken(extractBearerToken(authorizationHeader));
+  const session = await verifySessionToken(
+    extractBearerToken(authorizationHeader)
+  );
 
   return buildAuthResponse(session);
 }
 
 async function logout(authorizationHeader) {
-  const session = verifySessionToken(extractBearerToken(authorizationHeader));
+  const session = await verifySessionToken(
+    extractBearerToken(authorizationHeader)
+  );
+
+  revokeSessionToken(session.token, session.expiresAt);
 
   return {
     loggedOut: true,
-    user: buildUserResponse(session.user)
+    user: buildUserResponse(session.user),
+    capabilities: buildAppCapabilities()
   };
 }
 
@@ -244,5 +316,6 @@ module.exports = {
   getCurrentSession,
   login,
   logout,
+  revokeSessionToken,
   verifySessionToken
 };

@@ -19,37 +19,39 @@ function normalizeAdAccountId(adAccountId) {
   return `act_${normalizedAccountId}`;
 }
 
-function buildSafeConfigSnapshot() {
-  const normalizedAdAccountId = normalizeAdAccountId(config.metaAdAccountId);
+function buildSafeConfigSnapshot(options = {}) {
+  const accessToken = String(options.accessToken ?? config.metaAccessToken).trim();
+  const graphVersion = String(
+    options.graphVersion ?? config.metaGraphVersion
+  ).trim();
+  const normalizedAdAccountId = normalizeAdAccountId(
+    options.adAccountId ?? config.metaAdAccountId
+  );
 
   return {
-    accessTokenConfigured: Boolean(config.metaAccessToken.trim()),
+    accessTokenConfigured: Boolean(accessToken),
     adAccountIdConfigured: Boolean(normalizedAdAccountId),
-    graphVersionConfigured: Boolean(config.metaGraphVersion.trim()),
+    graphVersionConfigured: Boolean(graphVersion),
     adAccountId: normalizedAdAccountId || null,
-    graphVersion: config.metaGraphVersion.trim() || null
+    graphVersion: graphVersion || null
   };
 }
 
-function ensureMetaConfig() {
-  const safeConfig = buildSafeConfigSnapshot();
+function ensureMetaCoreConfig(options = {}) {
+  const accessToken = String(options.accessToken ?? config.metaAccessToken).trim();
+  const graphVersion = String(
+    options.graphVersion ?? config.metaGraphVersion
+  ).trim();
   const validationErrors = [];
 
-  if (!safeConfig.accessTokenConfigured) {
+  if (!accessToken) {
     validationErrors.push({
       field: "META_ACCESS_TOKEN",
       message: "Set META_ACCESS_TOKEN in server/.env before calling Meta endpoints."
     });
   }
 
-  if (!safeConfig.adAccountIdConfigured) {
-    validationErrors.push({
-      field: "META_AD_ACCOUNT_ID",
-      message: "Set META_AD_ACCOUNT_ID in server/.env before calling Meta endpoints."
-    });
-  }
-
-  if (!safeConfig.graphVersionConfigured) {
+  if (!graphVersion) {
     validationErrors.push({
       field: "META_GRAPH_VERSION",
       message: "Set META_GRAPH_VERSION in server/.env before calling Meta endpoints."
@@ -66,14 +68,41 @@ function ensureMetaConfig() {
   }
 
   return {
-    accessToken: config.metaAccessToken.trim(),
-    adAccountId: safeConfig.adAccountId,
-    graphVersion: safeConfig.graphVersion
+    accessToken,
+    graphVersion
+  };
+}
+
+function ensureMetaAdAccountConfig(options = {}) {
+  const coreConfig = ensureMetaCoreConfig(options);
+  const normalizedAdAccountId = normalizeAdAccountId(
+    options.adAccountId ?? config.metaAdAccountId
+  );
+
+  if (!normalizedAdAccountId) {
+    throw new AppError(503, "Meta API config is incomplete.", {
+      code: "META_CONFIG_MISSING",
+      details: {
+        fields: [
+          {
+            field: "META_AD_ACCOUNT_ID",
+            message:
+              "Set META_AD_ACCOUNT_ID or provide a brand-mapped Meta ad account before calling this Meta endpoint."
+          }
+        ]
+      }
+    });
+  }
+
+  return {
+    ...coreConfig,
+    adAccountId: normalizedAdAccountId
   };
 }
 
 function buildMetaErrorDetails(metaError) {
   const details = {
+    message: metaError?.message,
     type: metaError?.type,
     code: metaError?.code,
     subcode: metaError?.error_subcode,
@@ -154,33 +183,59 @@ async function parseJsonSafely(response) {
   }
 }
 
-async function requestMetaResource(path, options = {}) {
-  const configValues = ensureMetaConfig();
+function serializeMetaParamValue(value) {
+  if (Array.isArray(value) || (value && typeof value === "object")) {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+}
+
+async function requestMeta(path, options = {}) {
+  const configValues = ensureMetaCoreConfig(options);
   const accessToken = String(options.accessToken || configValues.accessToken).trim();
   const graphVersion = String(options.graphVersion || configValues.graphVersion).trim();
   const normalizedPath = String(path || "").replace(/^\/+/, "");
   const requestUrl = new URL(
     `${META_GRAPH_BASE_URL}/${graphVersion}/${normalizedPath}`
   );
+  const method = String(options.method || "GET").trim().toUpperCase();
   const params = options.params || {};
+  const shouldUseRequestBody = method !== "GET";
+  let body;
 
   Object.entries(params).forEach(([key, value]) => {
     if (value === undefined || value === null || value === "") {
       return;
     }
 
-    requestUrl.searchParams.set(key, String(value));
+    if (shouldUseRequestBody) {
+      if (!body) {
+        body = new URLSearchParams();
+      }
+
+      body.set(key, serializeMetaParamValue(value));
+      return;
+    }
+
+    requestUrl.searchParams.set(key, serializeMetaParamValue(value));
   });
 
   let response;
 
   try {
     response = await fetch(requestUrl, {
-      method: "GET",
+      method,
       headers: {
         Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`
-      }
+        Authorization: `Bearer ${accessToken}`,
+        ...(shouldUseRequestBody
+          ? {
+              "Content-Type": "application/x-www-form-urlencoded"
+            }
+          : {})
+      },
+      ...(body ? { body: body.toString() } : {})
     });
   } catch {
     throw new AppError(502, "Unable to reach the Meta Graph API.", {
@@ -203,6 +258,13 @@ async function requestMetaResource(path, options = {}) {
   return payload;
 }
 
+async function requestMetaResource(path, options = {}) {
+  return requestMeta(path, {
+    ...options,
+    method: "GET"
+  });
+}
+
 async function requestPagedCollection(path, params = {}, options = {}) {
   const items = [];
   let afterCursor;
@@ -211,6 +273,7 @@ async function requestPagedCollection(path, params = {}, options = {}) {
   while (pageCount < META_MAX_PAGE_COUNT) {
     const payload = await requestMetaResource(path, {
       accessToken: options.accessToken,
+      graphVersion: options.graphVersion,
       params: {
         ...params,
         limit: params.limit || META_PAGE_LIMIT,
@@ -239,36 +302,48 @@ async function requestPagedCollection(path, params = {}, options = {}) {
   });
 }
 
-async function fetchAdAccountSummary() {
-  const { adAccountId } = ensureMetaConfig();
+async function fetchAdAccountSummary(options = {}) {
+  const { adAccountId, accessToken, graphVersion } =
+    ensureMetaAdAccountConfig(options);
 
   return requestMetaResource(adAccountId, {
+    accessToken,
+    graphVersion,
     params: {
       fields: "id,name,account_status,currency,timezone_name"
     }
   });
 }
 
-async function fetchCampaigns() {
-  const { adAccountId } = ensureMetaConfig();
+async function fetchCampaigns(options = {}) {
+  const { adAccountId, accessToken, graphVersion } =
+    ensureMetaAdAccountConfig(options);
 
   return requestPagedCollection(`${adAccountId}/campaigns`, {
     fields: "id,name,status,effective_status,objective"
+  }, {
+    accessToken,
+    graphVersion
   });
 }
 
-async function fetchCampaignInsights() {
-  const { adAccountId } = ensureMetaConfig();
+async function fetchCampaignInsights(options = {}) {
+  const { adAccountId, accessToken, graphVersion } =
+    ensureMetaAdAccountConfig(options);
 
   return requestPagedCollection(`${adAccountId}/insights`, {
     level: "campaign",
     time_preset: "last_3d",
     fields: "campaign_id,spend,actions"
+  }, {
+    accessToken,
+    graphVersion
   });
 }
 
-async function fetchAdSets(campaignId) {
-  const { adAccountId } = ensureMetaConfig();
+async function fetchAdSets(campaignId, options = {}) {
+  const { adAccountId, accessToken, graphVersion } =
+    ensureMetaAdAccountConfig(options);
   const normalizedCampaignId = campaignId ? String(campaignId).trim() : "";
   const params = {
     fields:
@@ -285,21 +360,31 @@ async function fetchAdSets(campaignId) {
     ]);
   }
 
-  return requestPagedCollection(`${adAccountId}/adsets`, params);
-}
-
-async function fetchPromotedPages() {
-  const { adAccountId } = ensureMetaConfig();
-
-  return requestPagedCollection(`${adAccountId}/promote_pages`, {
-    fields: "id,name,category"
+  return requestPagedCollection(`${adAccountId}/adsets`, params, {
+    accessToken,
+    graphVersion
   });
 }
 
-async function fetchPageIdentity(pageId) {
+async function fetchPromotedPages(options = {}) {
+  const { adAccountId, accessToken, graphVersion } =
+    ensureMetaAdAccountConfig(options);
+
+  return requestPagedCollection(`${adAccountId}/promote_pages`, {
+    fields: "id,name,category"
+  }, {
+    accessToken,
+    graphVersion
+  });
+}
+
+async function fetchPageIdentity(pageId, options = {}) {
+  const { accessToken, graphVersion } = ensureMetaCoreConfig(options);
   const normalizedPageId = String(pageId || "").trim();
 
   return requestMetaResource(normalizedPageId, {
+    accessToken,
+    graphVersion,
     params: {
       fields:
         "id,name,category,connected_instagram_account{id,username,name},instagram_business_account{id,username,name}"
@@ -307,17 +392,21 @@ async function fetchPageIdentity(pageId) {
   });
 }
 
-async function fetchPageAccess(pageId) {
+async function fetchPageAccess(pageId, options = {}) {
+  const { accessToken, graphVersion } = ensureMetaCoreConfig(options);
   const normalizedPageId = String(pageId || "").trim();
 
   return requestMetaResource(normalizedPageId, {
+    accessToken,
+    graphVersion,
     params: {
       fields: "id,name,access_token"
     }
   });
 }
 
-async function fetchPageLeadForms(pageId, pageAccessToken) {
+async function fetchPageLeadForms(pageId, pageAccessToken, options = {}) {
+  const { graphVersion } = ensureMetaCoreConfig(options);
   const normalizedPageId = String(pageId || "").trim();
 
   return requestPagedCollection(
@@ -326,9 +415,34 @@ async function fetchPageLeadForms(pageId, pageAccessToken) {
       fields: "id,name,status"
     },
     {
-      accessToken: pageAccessToken
+      accessToken: pageAccessToken,
+      graphVersion
     }
   );
+}
+
+async function createAdCreative(params, options = {}) {
+  const { adAccountId, accessToken, graphVersion } =
+    ensureMetaAdAccountConfig(options);
+
+  return requestMeta(`${adAccountId}/adcreatives`, {
+    method: "POST",
+    accessToken,
+    graphVersion,
+    params
+  });
+}
+
+async function createAd(params, options = {}) {
+  const { adAccountId, accessToken, graphVersion } =
+    ensureMetaAdAccountConfig(options);
+
+  return requestMeta(`${adAccountId}/ads`, {
+    method: "POST",
+    accessToken,
+    graphVersion,
+    params
+  });
 }
 
 module.exports = {
@@ -340,5 +454,7 @@ module.exports = {
   fetchPromotedPages,
   fetchPageIdentity,
   fetchPageAccess,
-  fetchPageLeadForms
+  fetchPageLeadForms,
+  createAdCreative,
+  createAd
 };

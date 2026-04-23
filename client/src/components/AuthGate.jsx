@@ -1,5 +1,6 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuthContext } from '../app/auth-context.jsx'
+import RestrictedAccessState from './RestrictedAccessState.jsx'
 
 function AuthStatusScreen({ title, description }) {
   return (
@@ -55,6 +56,54 @@ export function PublicOnlyRoute({ children }) {
 
   if (isAuthenticated) {
     return <Navigate to="/dashboard" replace />
+  }
+
+  return children
+}
+
+export function RequireAdmin({ children }) {
+  const { authStatus, isAdmin } = useAuthContext()
+
+  if (authStatus === 'checking') {
+    return (
+      <AuthStatusScreen
+        title="Checking admin access"
+        description="Verifying whether this authenticated session has permission to open the internal admin tools."
+      />
+    )
+  }
+
+  if (!isAdmin) {
+    return (
+      <RestrictedAccessState
+        eyebrow="Admin access required"
+        title="This page is limited to admin users"
+        description="The internal admin tools are only available to admin sessions. Operators and viewers can continue using the rest of the launcher inside their allowed brand scope."
+        actionLabel="Go to dashboard"
+        actionTo="/dashboard"
+        secondaryLabel="Admin-only route"
+        items={[
+          {
+            eyebrow: 'Why',
+            title: 'User permissions live here',
+            description:
+              'This screen manages internal users, roles, and allowed brand assignments, so it stays restricted to admins only.',
+          },
+          {
+            eyebrow: 'Scope',
+            title: 'No other access changed',
+            description:
+              'Campaign review, history, and launcher flows still work based on the current signed-in role and assigned brands.',
+          },
+          {
+            eyebrow: 'Next step',
+            title: 'Return to the main app',
+            description:
+              'Use the dashboard or brand-aware routes, or ask an admin if you need changes to your role or allowed brand access.',
+          },
+        ]}
+      />
+    )
   }
 
   return children

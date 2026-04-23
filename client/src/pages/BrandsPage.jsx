@@ -1,11 +1,17 @@
 import { Link } from 'react-router-dom'
+import { useAuthContext } from '../app/auth-context.jsx'
 import { useBrandContext } from '../app/brand-context.jsx'
+import RestrictedAccessState from '../components/RestrictedAccessState.jsx'
 
 function BrandsPage() {
+  const { currentUserRoleLabel } = useAuthContext()
   const {
     brands,
     brandsError,
     brandsStatus,
+    hasAccessibleBrands,
+    brandAccessNotice,
+    dismissBrandAccessNotice,
     refreshBrands,
     selectedBrand,
     selectedBrandId,
@@ -26,8 +32,10 @@ function BrandsPage() {
             </h1>
             <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600 sm:text-base">
               This screen establishes the shared brand context used by the rest
-              of the app. Brand data now loads from the backend mock API, while
-              the current selection still restores from localStorage.
+              of the app. Brand data now comes from the backend and only
+              includes brands allowed for this signed-in session, while the
+              current selection still restores from localStorage when it remains
+              valid.
             </p>
           </div>
 
@@ -41,7 +49,9 @@ function BrandsPage() {
             <p className="mt-2 max-w-xs text-sm leading-6 text-zinc-400">
               {selectedBrand
                 ? 'Campaigns, Launcher, and History now resolve against this shared brand context.'
-                : 'Select a brand here to unlock the dependent routes in the correct account context.'}
+                : hasAccessibleBrands
+                  ? 'Select a brand here to unlock the dependent routes in the correct account context.'
+                  : 'This session does not currently have any assigned brand access.'}
             </p>
           </div>
         </div>
@@ -49,7 +59,7 @@ function BrandsPage() {
         <div className="mt-8 grid gap-4 md:grid-cols-3">
           <div className="rounded-[24px] border border-zinc-200/80 bg-white p-5">
             <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-              Backend brands
+              Allowed brands
             </p>
             <p className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
               {brandsStatus === 'loading'
@@ -59,8 +69,8 @@ function BrandsPage() {
                   : `${brands.length} available`}
             </p>
             <p className="mt-2 text-sm leading-6 text-zinc-600">
-              Brand listing now comes from the backend mock contract instead of
-              hardcoded local mock data.
+              The backend already filters this list to the brands this session
+              can access.
             </p>
           </div>
 
@@ -73,51 +83,78 @@ function BrandsPage() {
             </p>
             <p className="mt-2 text-sm leading-6 text-zinc-600">
               The selected brand is restored on refresh through localStorage in
-              the current browser after the backend brands list loads.
+              the current browser after the backend brands list loads and is
+              cleared automatically if access changes.
             </p>
           </div>
 
           <div className="rounded-[24px] border border-zinc-200/80 bg-white p-5">
             <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-              Working context
+              Session role
             </p>
             <p className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
-              {selectedBrand ? selectedBrand.adAccountName : 'Choose a brand'}
+              {currentUserRoleLabel ?? 'Authenticated user'}
             </p>
             <p className="mt-2 text-sm leading-6 text-zinc-600">
-              Page, Instagram account, lead forms, and downstream workflows
-              will all depend on this selected brand context.
+              Backend brand access and launcher permissions now follow this
+              signed-in role and any assigned brand access.
             </p>
           </div>
         </div>
       </div>
+
+      {brandAccessNotice ? (
+        <div className="rounded-[28px] border border-amber-200/80 bg-amber-50 p-5 shadow-[0_16px_38px_-30px_rgba(217,119,6,0.2)]">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.28em] text-amber-700">
+                Access update
+              </p>
+              <h2 className="mt-3 text-xl font-semibold tracking-tight text-amber-950">
+                Saved brand selection cleared
+              </h2>
+              <p className="mt-2 max-w-3xl text-sm leading-7 text-amber-900">
+                {brandAccessNotice.message}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={dismissBrandAccessNotice}
+              className="inline-flex rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-medium text-amber-900 transition-colors duration-200 hover:border-amber-400 hover:bg-amber-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.9fr)]">
         <div className="grid gap-4 md:grid-cols-2">
           {brandsStatus === 'loading' ? (
             <div className="md:col-span-2 rounded-[28px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)]">
               <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-                Backend mock API
+                Backend brands API
               </p>
               <h2 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
                 Loading brands
               </h2>
               <p className="mt-3 text-sm leading-7 text-zinc-600">
-                Fetching brand options from the backend mock contract so the
+                Fetching brand options from the backend brand contract so the
                 saved brand context can be restored safely.
               </p>
             </div>
           ) : brandsStatus === 'error' ? (
             <div className="md:col-span-2 rounded-[28px] border border-rose-200 bg-rose-50 p-6 shadow-[0_20px_55px_-42px_rgba(190,24,93,0.18)]">
               <p className="text-[11px] uppercase tracking-[0.28em] text-rose-700">
-                Backend mock API
+                Backend brands API
               </p>
               <h2 className="mt-3 text-2xl font-semibold tracking-tight text-rose-950">
                 Brands could not load
               </h2>
               <p className="mt-3 text-sm leading-7 text-rose-900">
                 {brandsError?.message ??
-                  'The backend mock API did not return the brand list.'}
+                  'The backend brands API did not return the brand list.'}
               </p>
               <div className="mt-6 flex flex-wrap gap-2">
                 <button
@@ -129,18 +166,34 @@ function BrandsPage() {
                 </button>
               </div>
             </div>
-          ) : brands.length === 0 ? (
-            <div className="md:col-span-2 rounded-[28px] border border-zinc-200/80 bg-white/88 p-6 shadow-[0_20px_55px_-42px_rgba(15,23,42,0.35)]">
-              <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-                Backend mock API
-              </p>
-              <h2 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
-                No brands are available yet
-              </h2>
-              <p className="mt-3 text-sm leading-7 text-zinc-600">
-                The backend mock contract returned an empty brand list, so there
-                is nothing to select yet.
-              </p>
+          ) : !hasAccessibleBrands ? (
+            <div className="md:col-span-2">
+              <RestrictedAccessState
+                eyebrow="Brand access restricted"
+                title="No brand access is assigned to this session"
+                description="The backend returned zero allowed brands for this signed-in user, so there is nothing available to select yet."
+                secondaryLabel={`${currentUserRoleLabel ?? 'Authenticated'} access`}
+                items={[
+                  {
+                    eyebrow: 'Backend scope',
+                    title: 'Allowed brands only',
+                    description:
+                      'The Brands page now reflects only the backend-approved brand list for this signed-in user.',
+                  },
+                  {
+                    eyebrow: 'Operator safety',
+                    title: 'Selections clear automatically',
+                    description:
+                      'Any saved local brand that falls outside the new backend access scope is cleared before campaign, launcher, or history flows can continue.',
+                  },
+                  {
+                    eyebrow: 'Next step',
+                    title: 'Ask an admin for brand access',
+                    description:
+                      'An admin must assign one or more brand ids to this user before the rest of the app can resolve a working brand context.',
+                  },
+                ]}
+              />
             </div>
           ) : (
             brands.map((brand) => {
@@ -355,31 +408,36 @@ function BrandsPage() {
           ) : (
             <>
               <h2 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-950">
-                No brand selected yet
+                {hasAccessibleBrands
+                  ? 'No brand selected yet'
+                  : 'No brand access assigned'}
               </h2>
               <p className="mt-3 text-sm leading-7 text-zinc-600">
-                Select a brand from the list to establish the working context
-                used across campaign review, launcher setup, and history.
+                {hasAccessibleBrands
+                  ? 'Select a brand from the list to establish the working context used across campaign review, launcher setup, and history.'
+                  : 'This signed-in session does not currently have any backend-approved brands to select, so the shared brand context stays empty.'}
               </p>
 
               <div className="mt-6 space-y-3">
                 <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50 px-4 py-3">
                   <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-                    Why it matters
+                    {hasAccessibleBrands ? 'Why it matters' : 'Access scope'}
                   </p>
                   <p className="mt-2 text-sm leading-6 text-zinc-600">
-                    Brand context keeps Page, Instagram account, lead forms, and
-                    later launch actions aligned to the correct account.
+                    {hasAccessibleBrands
+                      ? 'Brand context keeps Page, Instagram account, lead forms, and later launch actions aligned to the correct account.'
+                      : 'Brand access is now backend-enforced, so only assigned brands appear here and the rest of the app stays safely blocked without one.'}
                   </p>
                 </div>
 
                 <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50 px-4 py-3">
                   <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-                    Current persistence
+                    {hasAccessibleBrands ? 'Access-aware persistence' : 'Next step'}
                   </p>
                   <p className="mt-2 text-sm leading-6 text-zinc-600">
-                    Once chosen, the brand is restored on refresh from
-                    localStorage in this browser.
+                    {hasAccessibleBrands
+                      ? 'Once chosen, the brand is restored on refresh from localStorage only while the backend still allows access to it.'
+                      : 'Ask an admin to assign one or more brand ids to this user, then refresh this page to restore a selectable brand list.'}
                   </p>
                 </div>
               </div>

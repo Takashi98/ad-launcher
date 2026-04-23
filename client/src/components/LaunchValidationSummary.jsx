@@ -1,9 +1,34 @@
 function LaunchValidationSummary({
   isLaunchReady,
+  isRealLaunchEligible,
+  isLauncherReadOnly,
+  launchWriteEnabled,
+  launchModeLabel,
+  currentUserRoleLabel,
   readyCount,
   totalCount,
   validationErrors,
 }) {
+  const launchModeName = launchModeLabel.replace(/ mode$/i, '')
+
+  if (isLauncherReadOnly) {
+    return (
+      <div className="rounded-[24px] border border-zinc-200/80 bg-zinc-100 p-5 shadow-[0_16px_38px_-30px_rgba(15,23,42,0.18)]">
+        <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
+          Read-only access
+        </p>
+        <h3 className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
+          {currentUserRoleLabel ?? 'Viewer'} access cannot submit launcher actions
+        </h3>
+        <p className="mt-2 text-sm leading-6 text-zinc-700">
+          {readyCount}/{totalCount} required launch checks may still be completed,
+          but dry-run review and real launch stay reserved for admin and operator
+          sessions.
+        </p>
+      </div>
+    )
+  }
+
   if (isLaunchReady) {
     return (
       <div className="rounded-[24px] border border-emerald-200/80 bg-emerald-50 p-5 shadow-[0_16px_38px_-30px_rgba(5,150,105,0.25)]">
@@ -14,8 +39,13 @@ function LaunchValidationSummary({
           All required launch inputs are ready
         </h3>
         <p className="mt-2 text-sm leading-6 text-emerald-800">
-          {readyCount}/{totalCount} required launch checks are complete. The
-          backend review can now run against this payload.
+          {readyCount}/{totalCount} required launch checks are complete. Dry-run
+          review can run against this payload
+          {isRealLaunchEligible
+            ? `, and real ${launchModeName.toLowerCase()} is available.`
+            : launchWriteEnabled
+              ? ', but the confirmed real launch action is temporarily unavailable from the current state.'
+              : ', and real launch is disabled in this environment.'}
         </p>
       </div>
     )
@@ -32,7 +62,7 @@ function LaunchValidationSummary({
       <p className="mt-2 text-sm leading-6 text-amber-800">
         {validationErrors.length} required item
         {validationErrors.length === 1 ? '' : 's'} still need attention before
-        the dry-run submit can succeed.
+        backend review or real launch can succeed.
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2.5">

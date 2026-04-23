@@ -1,5 +1,8 @@
 const config = require("../../config/env");
 const metaService = require("../meta/meta.service");
+const {
+  getBrandMetaAccountContextOrThrow
+} = require("../brands/brands.service");
 const { getAdSetById, getAdSetsForCampaign } = require("./adsets.data");
 
 function normalizeDailyBudget(value) {
@@ -9,7 +12,7 @@ function normalizeDailyBudget(value) {
 }
 
 function buildMetaAdSetDescription() {
-  return "Live Meta ad set synced from the configured ad account. Detailed targeting and placements are not loaded yet.";
+  return "Live Meta ad set synced from the brand-mapped ad account. Detailed targeting and placements are not loaded yet.";
 }
 
 function normalizeMetaAdSet(metaAdSet, brand, fallbackCampaignId) {
@@ -29,10 +32,13 @@ function normalizeMetaAdSet(metaAdSet, brand, fallbackCampaignId) {
 
 async function listAdSetRecordsForCampaign({ brand, campaignId }) {
   if (config.dataSource === "meta") {
-    const metaAdSets = await metaService.listAdSets(campaignId);
+    const metaContext = await getBrandMetaAccountContextOrThrow(brand);
+    const metaAdSets = await metaService.listAdSets(campaignId, {
+      adAccountId: metaContext.adAccountId
+    });
 
     return metaAdSets.items.map((adSet) =>
-      normalizeMetaAdSet(adSet, brand, campaignId)
+      normalizeMetaAdSet(adSet, metaContext.brand, campaignId)
     );
   }
 
@@ -58,11 +64,20 @@ async function getAdSetRecordById(adSetId, options = {}) {
       );
     }
 
-    const metaAdSets = await metaService.listAdSets(options.campaignId);
+    const metaContext = options.brand
+      ? await getBrandMetaAccountContextOrThrow(options.brand)
+      : null;
+    const metaAdSets = await metaService.listAdSets(options.campaignId, {
+      adAccountId: metaContext?.adAccountId
+    });
     const adSet = metaAdSets.items.find((item) => item.id === normalizedAdSetId);
 
     return adSet
-      ? normalizeMetaAdSet(adSet, options.brand, options.campaignId)
+      ? normalizeMetaAdSet(
+          adSet,
+          metaContext?.brand || options.brand,
+          options.campaignId
+        )
       : null;
   }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useAuthContext } from '../app/auth-context.jsx'
 import { useBrandContext } from '../app/brand-context.jsx'
 import { useCampaignContext } from '../app/campaign-context.jsx'
 import { useAdSetContext } from '../app/adset-context.jsx'
@@ -9,11 +10,16 @@ import {
 import BrandRequiredState from '../components/BrandRequiredState.jsx'
 import CampaignRequiredState from '../components/CampaignRequiredState.jsx'
 import AdSetRequiredState from '../components/AdSetRequiredState.jsx'
+import RestrictedAccessState from '../components/RestrictedAccessState.jsx'
 import LauncherSection from '../components/LauncherSection.jsx'
 import CreativePreviewCard from '../components/CreativePreviewCard.jsx'
 import LaunchValidationSummary from '../components/LaunchValidationSummary.jsx'
 import LaunchSubmissionState from '../components/LaunchSubmissionState.jsx'
-import { submitLauncherReview } from '../services/mock-contract-api.js'
+import {
+  submitLauncherReview,
+  submitLauncherBulkLaunch,
+  submitLauncherSingleLaunch,
+} from '../services/mock-contract-api.js'
 
 const currencyFormatter = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -36,6 +42,8 @@ const labelClasses =
 
 const secondaryButtonClasses =
   'rounded-full border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm font-medium text-zinc-950 transition-colors duration-200 hover:border-zinc-950/25 hover:bg-white disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400'
+
+const defaultLaunchConfirmationText = 'CREATE PAUSED META AD'
 
 function getInputClasses(hasError) {
   return [
@@ -60,12 +68,33 @@ function getFieldState(validationByField, fieldName, showErrors) {
   }
 }
 
-function getLaunchModeDescription(launchMode, selectedAdSetCount) {
-  if (launchMode === 'single') {
-    return 'One selected ad set will receive this ad setup in the simulated launch flow.'
+function getLaunchModeDescription(
+  launchMode,
+  selectedAdSetCount,
+  launchWriteEnabled,
+  isLauncherReadOnly,
+  currentUserRoleLabel,
+) {
+  const launchModeDescription =
+    launchMode === 'single' ? 'single-launch' : 'bulk-launch'
+
+  if (isLauncherReadOnly) {
+    return `${currentUserRoleLabel ?? 'Viewer'} access can inspect this ${launchModeDescription} payload, but dry-run review and real launch remain disabled for this role.`
   }
 
-  return `${selectedAdSetCount} selected ad sets will receive the same ad setup in the simulated bulk flow.`
+  if (launchMode === 'single') {
+    if (!launchWriteEnabled) {
+      return 'One selected ad set is in scope. Dry-run review stays available, but real Meta launch is disabled in this environment.'
+    }
+
+    return 'One selected ad set is in scope. Dry-run review stays available, and real paused Meta launch can be confirmed from this page.'
+  }
+
+  if (!launchWriteEnabled) {
+    return `${selectedAdSetCount} selected ad sets are in scope. Dry-run review stays available, but real Meta launch is disabled in this environment.`
+  }
+
+  return `${selectedAdSetCount} selected ad sets are in scope. Dry-run review stays available, and real paused Meta ads can be confirmed from this page.`
 }
 
 function getReadinessItem(label, value, helper, ready) {
@@ -77,7 +106,19 @@ function getReadinessItem(label, value, helper, ready) {
   }
 }
 
-function buildSubmissionError(error, validationByField) {
+function getLaunchStepLabel(step) {
+  if (step === 'adCreative') {
+    return 'Meta ad creative creation'
+  }
+
+  if (step === 'ad') {
+    return 'Meta ad creation'
+  }
+
+  return null
+}
+
+function buildSubmissionError(error, validationByField, action = 'review') {
   const backendValidationErrors = Array.isArray(error?.details?.fields)
     ? error.details.fields.map((item) => ({
         field: item.field,
@@ -85,12 +126,124 @@ function buildSubmissionError(error, validationByField) {
         message: item.message,
       }))
     : []
+  const normalizedResults = Array.isArray(error?.details?.results)
+    ? error.details.results.map((item) => ({
+        adSetId: item.adSetId ?? '',
+        adSetName: item.adSetName ?? '',
+        adCreativeId: item.adCreativeId ?? '',
+        adId: item.adId ?? '',
+        adName: item.adName ?? '',
+        status: item.status ?? 'unknown',
+      }))
+    : []
 
   return {
     code: error?.code ?? 'REQUEST_ERROR',
-    message: error?.message ?? 'The backend launcher review request failed.',
+    message:
+      error?.code === 'LAUNCH_WRITE_DISABLED'
+        ? 'Real Meta launch is disabled in this environment. Dry-run review is still available.'
+        : error?.message ??
+          (action === 'launch'
+            ? 'The real Meta launch request failed.'
+            : 'The backend launcher review request failed.'),
+    stepLabel: action === 'launch' ? getLaunchStepLabel(error?.details?.step) : null,
+    adSetId: error?.details?.adSetId ?? '',
+    adSetName: error?.details?.adSetName ?? '',
+    results: normalizedResults,
     validationErrors: backendValidationErrors,
   }
+}
+
+function buildRealLaunchResult(launchResult, selectedAdSets) {
+  const completedAtLabel = dateTimeFormatter.format(new Date())
+
+  if (launchResult.mode === 'bulk') {
+    return {
+      mode: launchResult.mode,
+      launchType: launchResult.launchType,
+      adSetIds: launchResult.adSetIds,
+      summary: launchResult.summary,
+      results: launchResult.results.map((item) => ({
+        ...item,
+        adSetName:
+          item.adSetName ??
+          selectedAdSets.find((adSet) => adSet.id === item.adSetId)?.name ??
+          item.adSetId,
+      })),
+      completedAtLabel,
+      message: launchResult.message,
+    }
+  }
+
+  const selectedAdSet =
+    selectedAdSets.find((adSet) => adSet.id === launchResult.adSetId) ??
+    selectedAdSets[0] ??
+    null
+
+  return {
+    mode: launchResult.mode,
+    launchType: launchResult.launchType,
+    adName: launchResult.adName,
+    adSetId: launchResult.adSetId,
+    adSetName: selectedAdSet?.name ?? launchResult.adSetId,
+    adCreativeId: launchResult.adCreativeId,
+    adId: launchResult.adId,
+    status: launchResult.status,
+    completedAtLabel,
+    message: launchResult.message,
+  }
+}
+
+function getRealLaunchDisabledReason({
+  isLauncherReadOnly,
+  currentUserRoleLabel,
+  isSubmitting,
+  isUploadingCreatives,
+  launchWriteEnabled,
+  isLaunchReady,
+}) {
+  if (isLauncherReadOnly) {
+    return `${currentUserRoleLabel ?? 'Viewer'} access is read-only. Real Meta launch is reserved for admin and operator sessions.`
+  }
+
+  if (isSubmitting) {
+    return 'Wait for the current backend request to finish first.'
+  }
+
+  if (isUploadingCreatives) {
+    return 'Finish creative uploads before opening the real launch confirmation.'
+  }
+
+  if (!launchWriteEnabled) {
+    return 'Real Meta launch is disabled in this environment. Dry-run review is still available.'
+  }
+
+  if (!isLaunchReady) {
+    return 'Complete the required launcher inputs before opening the real launch confirmation.'
+  }
+
+  return null
+}
+
+function getReviewDisabledReason({
+  isLauncherReadOnly,
+  currentUserRoleLabel,
+  isSubmitting,
+  isUploadingCreatives,
+}) {
+  if (isLauncherReadOnly) {
+    return `${currentUserRoleLabel ?? 'Viewer'} access is read-only. Dry-run review is reserved for admin and operator sessions.`
+  }
+
+  if (isSubmitting) {
+    return 'Wait for the current backend request to finish first.'
+  }
+
+  if (isUploadingCreatives) {
+    return 'Finish creative uploads before sending the backend review.'
+  }
+
+  return null
 }
 
 function getInstagramLabel(account) {
@@ -164,13 +317,21 @@ function getUploadStateTextClasses(status) {
 }
 
 function LauncherPage() {
+  const {
+    appCapabilities,
+    canUseLauncherActions,
+    currentUserRoleLabel,
+  } = useAuthContext()
   const [creativeUploadState, setCreativeUploadState] = useState({
     status: 'idle',
     message: '',
     errors: [],
   })
+  const [showLaunchConfirmation, setShowLaunchConfirmation] = useState(false)
+  const [launchConfirmationValue, setLaunchConfirmationValue] = useState('')
   const [submitAttempted, setSubmitAttempted] = useState(false)
   const [submissionState, setSubmissionState] = useState({
+    action: null,
     status: 'idle',
     result: null,
     error: null,
@@ -178,6 +339,7 @@ function LauncherPage() {
   const {
     brandsError,
     brandsStatus,
+    hasAccessibleBrands,
     refreshBrands,
     selectedBrand,
   } = useBrandContext()
@@ -268,6 +430,39 @@ function LauncherPage() {
   }
 
   if (!selectedBrand) {
+    if (!hasAccessibleBrands) {
+      return (
+        <RestrictedAccessState
+          eyebrow="Brand access restricted"
+          title="Launcher is unavailable without brand access"
+          description="The launcher stays scoped to an allowed brand before any identity assets, dry-run review, or real launch controls are shown."
+          actionLabel="Open Brands"
+          actionTo="/brands"
+          secondaryLabel="Protected operator workflow"
+          items={[
+            {
+              eyebrow: 'Access scope',
+              title: 'No backend-approved brands',
+              description:
+                'This signed-in session does not currently have any assigned brands, so the frontend cannot restore a safe launch context.',
+            },
+            {
+              eyebrow: 'Launch safety',
+              title: 'Identity and launch stay blocked',
+              description:
+                'Pages, Instagram accounts, lead forms, dry-run review, and real launch all depend on a valid allowed brand context first.',
+            },
+            {
+              eyebrow: 'Next step',
+              title: 'Ask an admin for assignment',
+              description:
+                'An admin must assign at least one brand to this user before the launcher can continue in the correct account context.',
+            },
+          ]}
+        />
+      )
+    }
+
     return (
       <BrandRequiredState
         pageLabel="Launcher"
@@ -448,7 +643,21 @@ function LauncherPage() {
   )
   const showFieldErrors = submitAttempted
   const isSubmitting = submissionState.status === 'submitting'
+  const selectedSingleAdSet = selectedAdSets[0] ?? null
   const isUploadingCreatives = creativeUploadState.status === 'uploading'
+  const launchWriteEnabled = appCapabilities?.launchWriteEnabled ?? false
+  const launchConfirmationText =
+    appCapabilities?.launchConfirmationText ?? defaultLaunchConfirmationText
+  const launchModeName = launchModeLabel.replace(/ mode$/i, '')
+  const isLauncherReadOnly = !canUseLauncherActions
+  const reviewDisabledReason = getReviewDisabledReason({
+    isLauncherReadOnly,
+    currentUserRoleLabel,
+    isSubmitting,
+    isUploadingCreatives,
+  })
+  const isLaunchConfirmationMatched =
+    launchConfirmationValue.trim() === launchConfirmationText
   const combinedDailyBudget = selectedAdSets.reduce(
     (runningTotal, adSet) => runningTotal + adSet.dailyBudget,
     0,
@@ -505,6 +714,17 @@ function LauncherPage() {
     facebookPagesStatus === 'error' ||
     instagramAccountsStatus === 'error' ||
     leadFormsStatus === 'error'
+  const realLaunchDisabledReason = getRealLaunchDisabledReason({
+    isLauncherReadOnly,
+    currentUserRoleLabel,
+    isSubmitting,
+    isUploadingCreatives,
+    launchWriteEnabled,
+    isLaunchReady,
+  })
+  const isRealLaunchEligible = !realLaunchDisabledReason
+  const shouldShowLaunchConfirmation =
+    showLaunchConfirmation && !realLaunchDisabledReason
 
   const readinessItems = [
     getReadinessItem(
@@ -553,7 +773,10 @@ function LauncherPage() {
   ]
 
   function resetSubmissionState() {
+    setShowLaunchConfirmation(false)
+    setLaunchConfirmationValue('')
     setSubmissionState({
+      action: null,
       status: 'idle',
       result: null,
       error: null,
@@ -693,10 +916,22 @@ function LauncherPage() {
       return
     }
 
+    if (isLauncherReadOnly) {
+      setSubmissionState({
+        action: 'review',
+        status: 'blocked',
+        result: null,
+        error: null,
+      })
+      return
+    }
+
+    setShowLaunchConfirmation(false)
     setSubmitAttempted(true)
 
     if (!isLaunchReady) {
       setSubmissionState({
+        action: 'review',
         status: 'blocked',
         result: null,
         error: null,
@@ -705,6 +940,7 @@ function LauncherPage() {
     }
 
     setSubmissionState({
+      action: 'review',
       status: 'submitting',
       result: null,
       error: null,
@@ -714,6 +950,7 @@ function LauncherPage() {
       const review = await submitLauncherReview(launchPayloadPreview)
 
       setSubmissionState({
+        action: 'review',
         status: 'success',
         result: {
           adName: review.copy.adName,
@@ -726,9 +963,75 @@ function LauncherPage() {
       })
     } catch (error) {
       setSubmissionState({
+        action: 'review',
         status: 'error',
         result: null,
-        error: buildSubmissionError(error, validationByField),
+        error: buildSubmissionError(error, validationByField, 'review'),
+      })
+    }
+  }
+
+  function handleOpenRealLaunchConfirmation() {
+    if (realLaunchDisabledReason) {
+      if (!isLaunchReady || isLauncherReadOnly) {
+        setSubmitAttempted(true)
+        setSubmissionState({
+          action: 'launch',
+          status: 'blocked',
+          result: null,
+          error: null,
+        })
+      }
+
+      return
+    }
+
+    setSubmitAttempted(true)
+    setLaunchConfirmationValue('')
+    setShowLaunchConfirmation(true)
+  }
+
+  async function handleConfirmRealLaunch() {
+    if (
+      isLauncherReadOnly ||
+      realLaunchDisabledReason ||
+      !isLaunchConfirmationMatched
+    ) {
+      return
+    }
+
+    setShowLaunchConfirmation(false)
+    setSubmissionState({
+      action: 'launch',
+      status: 'submitting',
+      result: null,
+      error: null,
+    })
+
+    try {
+      const launchResult =
+        launchMode === 'single'
+          ? await submitLauncherSingleLaunch({
+              ...launchPayloadPreview,
+              confirmationText: launchConfirmationValue.trim(),
+            })
+          : await submitLauncherBulkLaunch({
+              ...launchPayloadPreview,
+              confirmationText: launchConfirmationValue.trim(),
+            })
+
+      setSubmissionState({
+        action: 'launch',
+        status: 'success',
+        result: buildRealLaunchResult(launchResult, selectedAdSets),
+        error: null,
+      })
+    } catch (error) {
+      setSubmissionState({
+        action: 'launch',
+        status: 'error',
+        result: null,
+        error: buildSubmissionError(error, validationByField, 'launch'),
       })
     }
   }
@@ -742,12 +1045,13 @@ function LauncherPage() {
               {selectedBrand.name} / {selectedCampaign.name}
             </p>
             <h1 className="mt-3 text-3xl font-semibold tracking-tight text-zinc-950 sm:text-4xl">
-              Launch review and dry run
+              Launch review and real launch
             </h1>
             <p className="mt-4 max-w-2xl text-sm leading-7 text-zinc-600 sm:text-base">
               The launcher now validates required fields, distinguishes single
-              and bulk launch modes, and can send the dry-run review payload to
-              the backend review endpoint without touching Meta.
+              and bulk launch modes, keeps dry-run review available, and can
+              confirm real paused Meta ads through the backend when the current
+              launch mode is ready.
             </p>
           </div>
 
@@ -759,7 +1063,13 @@ function LauncherPage() {
               {launchModeLabel}
             </p>
             <p className="mt-2 max-w-xs text-sm leading-6 text-zinc-400">
-              {getLaunchModeDescription(launchMode, selectedAdSetCount)}
+              {getLaunchModeDescription(
+                launchMode,
+                selectedAdSetCount,
+                launchWriteEnabled,
+                isLauncherReadOnly,
+                currentUserRoleLabel,
+              )}
             </p>
           </div>
         </div>
@@ -770,7 +1080,7 @@ function LauncherPage() {
           <LauncherSection
             eyebrow="Context summary"
             title="Current launch context"
-            description="The launcher is scoped to the currently selected brand, campaign, and ad sets. These values define the review payload and simulated launch mode."
+            description="The launcher is scoped to the currently selected brand, campaign, and ad sets. These values define the dry-run review payload and determine whether the current real launch mode is available."
             aside={
               <div className="rounded-[24px] border border-zinc-200/80 bg-zinc-50 p-5">
                 <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
@@ -1076,7 +1386,7 @@ function LauncherPage() {
           <LauncherSection
             eyebrow="Copy setup"
             title="Prepare the ad copy foundation"
-            description="Copy is still local-only, but the launcher now validates the required ad name, primary text, and headline before any simulated submit can succeed."
+            description="Copy stays inside the launcher form, and the required ad name, primary text, and headline now validate before dry-run review or real launch can continue."
           >
             <div className="grid gap-5">
               <div className="grid gap-5 lg:grid-cols-2">
@@ -1194,7 +1504,7 @@ function LauncherPage() {
           <LauncherSection
             eyebrow="CTA and destination"
             title="Configure CTA and placeholder tracking"
-            description="Destination and UTM values are captured locally for review. The dry-run submit validates CTA and destination URL before allowing the simulated launch."
+            description="Destination and UTM values are captured for both dry-run review and the real launch payload. CTA and destination URL must validate before either action can continue."
           >
             <div className="grid gap-5 lg:grid-cols-2">
               <div>
@@ -1259,8 +1569,9 @@ function LauncherPage() {
                     Tracking / UTM placeholder
                   </p>
                   <p className="mt-2 text-sm leading-6 text-zinc-600">
-                    Structured local foundation only. This will connect to real
-                    launch payload rules in a later task.
+                    Structured launch payload inputs. These values now flow into
+                    both the backend review contract and the real launch
+                    payload.
                   </p>
                 </div>
               </div>
@@ -1363,7 +1674,9 @@ function LauncherPage() {
                 </p>
                 <p className="mt-2 text-sm leading-6 text-zinc-600">
                   Creative previews now come from uploaded backend asset
-                  metadata. Real Meta launch is still not implemented.
+                  metadata and can now be used by the real single-launch and
+                  bulk-launch
+                  backend path.
                 </p>
               </div>
             }
@@ -1475,8 +1788,9 @@ function LauncherPage() {
                 </p>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-600">
                   Upload one or more images to store them through the backend
-                  and preview the returned asset metadata here. Real Meta launch
-                  delivery still comes in a later task.
+                  and preview the returned asset metadata here. The first
+                  uploaded creative is used for the current real launch path in
+                  this task.
                 </p>
               </div>
             )}
@@ -1484,8 +1798,8 @@ function LauncherPage() {
 
           <LauncherSection
             eyebrow="Final launch review"
-            title="Review the launch payload and simulate submission"
-            description="This final review layer makes missing inputs obvious, shows the backend request contract, and sends the dry-run review payload to the backend review endpoint without any real Meta launch."
+            title="Review the launch payload and choose the next action"
+            description="This final review layer makes missing inputs obvious, keeps backend dry-run review available, and allows a confirmed real single or bulk launch based on the current ad-set selection."
             aside={
               <div className="rounded-[24px] border border-zinc-200/80 bg-zinc-50 p-5">
                 <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
@@ -1495,16 +1809,27 @@ function LauncherPage() {
                   {launchModeLabel}
                 </p>
                 <p className="mt-2 text-sm leading-6 text-zinc-600">
-                  {getLaunchModeDescription(launchMode, selectedAdSetCount)}
+                  {getLaunchModeDescription(
+                    launchMode,
+                    selectedAdSetCount,
+                    launchWriteEnabled,
+                    isLauncherReadOnly,
+                    currentUserRoleLabel,
+                  )}
                 </p>
               </div>
             }
           >
             <div className="space-y-6">
-              <LaunchValidationSummary
-                isLaunchReady={isLaunchReady}
-                readyCount={readyCount}
-                totalCount={validationItems.length}
+                <LaunchValidationSummary
+                  isLaunchReady={isLaunchReady}
+                  isRealLaunchEligible={isRealLaunchEligible}
+                  isLauncherReadOnly={isLauncherReadOnly}
+                  launchWriteEnabled={launchWriteEnabled}
+                  launchModeLabel={launchModeLabel}
+                  currentUserRoleLabel={currentUserRoleLabel}
+                  readyCount={readyCount}
+                  totalCount={validationItems.length}
                 validationErrors={validationErrors}
               />
 
@@ -1516,10 +1841,10 @@ function LauncherPage() {
                   <p className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
                     {selectedBrand.name} / {selectedCampaign.name}
                   </p>
-                  <p className="mt-2 text-sm leading-6 text-zinc-600">
-                    {selectedAdSetCount} selected ad set
-                    {selectedAdSetCount === 1 ? '' : 's'} in {launchModeLabel.toLowerCase()}.
-                  </p>
+                    <p className="mt-2 text-sm leading-6 text-zinc-600">
+                      {selectedAdSetCount} selected ad set
+                      {selectedAdSetCount === 1 ? '' : 's'} in {launchModeName.toLowerCase()}.
+                    </p>
                 </div>
 
                 <div className="rounded-[24px] border border-zinc-200/80 bg-zinc-50 p-5">
@@ -1606,13 +1931,13 @@ function LauncherPage() {
                         Payload preview
                       </p>
                       <p className="mt-2 text-sm leading-6 text-zinc-300">
-                        Backend review request payload based on the current
-                        launcher form state.
+                        Current launcher payload used for backend dry-run review
+                        and the confirmed real launch request for this mode.
                       </p>
                     </div>
 
                     <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-300">
-                      Dry run only
+                      {`Dry run + ${launchMode === 'single' ? 'single launch' : 'bulk launch'}`}
                     </span>
                   </div>
 
@@ -1624,10 +1949,15 @@ function LauncherPage() {
                 <div className="space-y-4">
                   <LaunchSubmissionState
                     status={submissionState.status}
+                    submissionAction={submissionState.action}
                     launchModeLabel={launchModeLabel}
+                    launchWriteEnabled={launchWriteEnabled}
+                    isLauncherReadOnly={isLauncherReadOnly}
+                    currentUserRoleLabel={currentUserRoleLabel}
                     validationErrors={validationErrors}
                     submissionError={submissionState.error}
                     result={submissionState.result}
+                    isRealLaunchEligible={isRealLaunchEligible}
                   />
 
                   <div className="rounded-[24px] border border-zinc-200/80 bg-zinc-50 p-5 shadow-[0_14px_34px_-28px_rgba(15,23,42,0.16)]">
@@ -1635,33 +1965,167 @@ function LauncherPage() {
                       Backend review
                     </p>
                     <p className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
-                      {isLaunchReady
-                        ? 'Ready for backend dry-run review'
-                        : 'Blocked until required fields are complete'}
+                      {isLauncherReadOnly
+                        ? `${currentUserRoleLabel ?? 'Viewer'} access is read-only`
+                        : isLaunchReady
+                          ? 'Ready for backend dry-run review'
+                          : 'Blocked until required fields are complete'}
                     </p>
                     <p className="mt-2 text-sm leading-6 text-zinc-600">
-                      The button below never performs a real Meta launch. It
-                      validates the form locally, then sends the dry-run review
-                      request to the backend review endpoint.
+                      {isLauncherReadOnly
+                        ? 'This signed-in role can inspect the launch payload, but the frontend now blocks dry-run review before it reaches the backend.'
+                        : 'This action never creates anything in Meta. It validates the form locally, then sends the dry-run review request to the backend review endpoint.'}
                     </p>
+
+                    {reviewDisabledReason ? (
+                      <p className="mt-4 text-sm leading-6 text-amber-700">
+                        {reviewDisabledReason}
+                      </p>
+                    ) : null}
 
                     <button
                       type="button"
                       onClick={handleSimulatedSubmit}
-                      disabled={isSubmitting || isUploadingCreatives}
+                      disabled={Boolean(reviewDisabledReason)}
                       className={[
                         'mt-5 inline-flex w-full items-center justify-center rounded-full border px-4 py-3 text-sm font-medium transition-colors duration-200 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400',
-                        isLaunchReady
+                        isLauncherReadOnly
+                          ? 'border-zinc-300 bg-white text-zinc-500'
+                          : isLaunchReady
                           ? 'border-zinc-950 bg-zinc-950 text-white hover:bg-zinc-800'
                           : 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600',
                       ].join(' ')}
                     >
-                      {isSubmitting
-                        ? 'Sending backend review...'
+                      {isLauncherReadOnly
+                        ? `${currentUserRoleLabel ?? 'Viewer'} access cannot run dry-run review`
+                        : isSubmitting
+                        ? submissionState.action === 'review'
+                          ? 'Sending backend review...'
+                          : 'Backend request in progress...'
                         : isUploadingCreatives
                           ? 'Finish creative uploads first'
                         : `Run ${launchMode === 'single' ? 'single' : 'bulk'} dry-run review`}
                     </button>
+                  </div>
+
+                  <div className="rounded-[24px] border border-zinc-200/80 bg-zinc-50 p-5 shadow-[0_14px_34px_-28px_rgba(15,23,42,0.16)]">
+                    <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
+                      Real Meta launch
+                    </p>
+                      <p className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
+                        {isLauncherReadOnly
+                          ? `${currentUserRoleLabel ?? 'Viewer'} access cannot launch`
+                        : !launchWriteEnabled
+                        ? 'Disabled in this environment'
+                        : isRealLaunchEligible
+                          ? 'Ready for confirmation'
+                          : `${launchModeLabel} not ready yet`}
+                      </p>
+                      <p className="mt-2 text-sm leading-6 text-zinc-600">
+                        {isLauncherReadOnly
+                        ? 'Viewer access stays read-only in the launcher. The frontend now blocks real launch before any write request can be sent.'
+                        : launchWriteEnabled
+                        ? launchMode === 'single'
+                          ? 'This action creates one real paused Meta ad through the backend single-launch endpoint.'
+                          : `This action creates one real paused Meta ad per selected ad set through the backend bulk-launch endpoint.`
+                        : 'This environment is currently dry-run only. The backend will block real Meta writes until launch writes are explicitly enabled.'}
+                      </p>
+
+                      <div className="mt-4 rounded-[20px] border border-zinc-200 bg-white px-4 py-3">
+                        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500">
+                          Current real-launch scope
+                        </p>
+                        <p className="mt-2 text-sm font-medium text-zinc-950">
+                          {launchMode === 'single'
+                            ? selectedSingleAdSet
+                              ? `${selectedSingleAdSet.name} / ${selectedSingleAdSet.id}`
+                              : 'No single ad set available'
+                            : `${selectedAdSetCount} ad sets selected for bulk launch`}
+                        </p>
+                        <p className="mt-1 text-xs leading-5 text-zinc-500">
+                          {launchMode === 'single'
+                            ? 'A successful request creates one real paused Meta ad under this selected ad set.'
+                            : 'A successful request creates one real paused Meta ad under each selected ad set.'}
+                        </p>
+                      </div>
+
+                    {realLaunchDisabledReason ? (
+                      <p className="mt-4 text-sm leading-6 text-amber-700">
+                        {realLaunchDisabledReason}
+                      </p>
+                    ) : null}
+
+                    {shouldShowLaunchConfirmation ? (
+                      <div className="mt-5 rounded-[24px] border border-amber-200/80 bg-amber-50 p-4 shadow-[0_16px_38px_-30px_rgba(217,119,6,0.2)]">
+                        <p className="text-[11px] uppercase tracking-[0.28em] text-amber-700">
+                          Confirmation required
+                        </p>
+                        <p className="mt-3 text-base font-semibold tracking-tight text-amber-950">
+                          {launchMode === 'single'
+                            ? 'Create a real paused Meta ad now'
+                            : 'Create real paused Meta ads now'}
+                        </p>
+                        <p className="mt-2 text-sm leading-6 text-amber-900">
+                          {launchMode === 'single'
+                            ? `Confirming below sends the current single-launch payload to the backend and creates a real paused Meta ad for ${selectedSingleAdSet?.name}. This does not go live immediately, but it does create a real Meta object.`
+                            : `Confirming below sends the current bulk-launch payload to the backend and creates ${selectedAdSetCount} real paused Meta ads, one per selected ad set. These do not go live immediately, but they do create real Meta objects.`}
+                        </p>
+                        <label className={`mt-4 block ${labelClasses}`}>
+                          Type {launchConfirmationText}
+                          <input
+                            type="text"
+                            value={launchConfirmationValue}
+                            onChange={(event) =>
+                              setLaunchConfirmationValue(event.target.value)
+                            }
+                            placeholder={launchConfirmationText}
+                            className={getInputClasses(
+                              launchConfirmationValue.trim().length > 0 &&
+                                !isLaunchConfirmationMatched,
+                            )}
+                          />
+                        </label>
+                        <p className="mt-2 text-xs leading-5 text-amber-800">
+                          Real launch stays blocked until the phrase above is
+                          typed exactly.
+                        </p>
+                        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                          <button
+                            type="button"
+                            onClick={handleConfirmRealLaunch}
+                            disabled={
+                              isSubmitting ||
+                              isLauncherReadOnly ||
+                              !isLaunchConfirmationMatched
+                            }
+                            className="inline-flex flex-1 items-center justify-center rounded-full border border-zinc-950 bg-zinc-950 px-4 py-3 text-sm font-medium text-white transition-colors duration-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400"
+                          >
+                            {launchMode === 'single'
+                              ? 'Confirm real paused launch'
+                              : 'Confirm real paused bulk launch'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowLaunchConfirmation(false)}
+                            disabled={isSubmitting}
+                            className={secondaryButtonClasses}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleOpenRealLaunchConfirmation}
+                        disabled={!isRealLaunchEligible}
+                        className="mt-5 inline-flex w-full items-center justify-center rounded-full border border-zinc-950 bg-zinc-950 px-4 py-3 text-sm font-medium text-white transition-colors duration-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400"
+                      >
+                        {isLauncherReadOnly
+                          ? `${currentUserRoleLabel ?? 'Viewer'} access cannot launch`
+                          : `Open real ${launchMode === 'single' ? 'single-launch' : 'bulk-launch'} confirmation`}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1699,7 +2163,7 @@ function LauncherPage() {
                 {readyCount}/{validationItems.length}
               </p>
               <p className="mt-2 text-sm leading-6 text-zinc-300">
-                Required launch checks complete in {launchModeLabel.toLowerCase()}.
+                Required launch checks complete in {launchModeName.toLowerCase()}.
               </p>
             </div>
 
@@ -1711,7 +2175,13 @@ function LauncherPage() {
                 {launchModeLabel}
               </p>
               <p className="mt-2 text-sm leading-6 text-zinc-600">
-                {getLaunchModeDescription(launchMode, selectedAdSetCount)}
+                {getLaunchModeDescription(
+                  launchMode,
+                  selectedAdSetCount,
+                  launchWriteEnabled,
+                  isLauncherReadOnly,
+                  currentUserRoleLabel,
+                )}
               </p>
             </div>
 
@@ -1748,15 +2218,21 @@ function LauncherPage() {
 
             <div className="mt-6 rounded-[24px] border border-zinc-200/80 bg-zinc-50 p-5">
               <p className="text-[11px] uppercase tracking-[0.28em] text-zinc-500">
-                Meta connection
+                Launch permission
               </p>
               <p className="mt-3 text-lg font-semibold tracking-tight text-zinc-950">
-                Real launch still disabled
+                {isLauncherReadOnly
+                  ? `${currentUserRoleLabel ?? 'Viewer'} access is read-only`
+                  : launchWriteEnabled
+                  ? 'Real launch available'
+                  : 'Real launch disabled by kill switch'}
               </p>
               <p className="mt-2 text-sm leading-6 text-zinc-600">
-                The launcher now talks to the backend review endpoint, but
-                real Meta launch execution and persistence still come in a later
-                task.
+                {isLauncherReadOnly
+                  ? 'This session can still inspect the launch payload, but dry-run review and real launch stay blocked until an admin or operator signs in.'
+                  : launchWriteEnabled
+                  ? 'Dry-run review remains available for any selection. Real launch now creates a paused Meta ad in single mode or one paused Meta ad per selected ad set in bulk mode.'
+                  : 'Dry-run review remains available for any selection. The backend kill switch is blocking real Meta writes in this environment until LAUNCH_WRITE_ENABLED is turned on.'}
               </p>
             </div>
           </div>

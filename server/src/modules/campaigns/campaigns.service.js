@@ -54,7 +54,7 @@ function buildSummary(campaigns) {
   };
 }
 
-async function listCampaigns(brandId) {
+async function listCampaigns(brandId, authUser) {
   if (!brandId || !brandId.trim()) {
     throw new AppError(400, "brandId is required.", {
       code: "VALIDATION_ERROR",
@@ -70,7 +70,9 @@ async function listCampaigns(brandId) {
   }
 
   const normalizedBrandId = brandId.trim();
-  const brand = getBrandOrThrow(normalizedBrandId);
+  const brand = await getBrandOrThrow(normalizedBrandId, {
+    user: authUser
+  });
   const campaigns = (await listCampaignRecordsForBrand(brand)).sort(sortCampaigns);
 
   return {
@@ -88,7 +90,9 @@ async function listCampaigns(brandId) {
 
 async function getCampaignOrThrow(campaignId, options = {}) {
   const normalizedCampaignId = String(campaignId || "").trim();
-  const brand = options.brandId ? getBrandOrThrow(options.brandId.trim()) : null;
+  const brand = options.brandId
+    ? await getBrandOrThrow(options.brandId.trim())
+    : null;
   const campaign = await getCampaignRecordById(normalizedCampaignId, {
     brand
   });

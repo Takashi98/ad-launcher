@@ -1,3 +1,5 @@
+import { isAdminUser } from './authz.js'
+
 export const navigationItems = [
   {
     to: '/dashboard',
@@ -24,12 +26,42 @@ export const navigationItems = [
     label: 'History',
     description: 'Launch logs, statuses, and operator audit trails will be surfaced here.',
   },
+  {
+    to: '/admin/users',
+    label: 'Admin users',
+    description: 'Internal user roles, brand access, and active state are managed here.',
+    requiresAdmin: true,
+  },
+  {
+    to: '/admin/brands',
+    label: 'Admin brands',
+    description: 'Brand records and Meta ad account mappings are managed here.',
+    requiresAdmin: true,
+  },
+  {
+    to: '/admin/brand-diagnostics',
+    label: 'Brand diagnostics',
+    description:
+      'Read-only inspection of Pages, Instagram accounts, and lead forms per brand.',
+    requiresAdmin: true,
+  },
 ]
 
-export function getActiveNavigationItem(pathname) {
+export function getNavigationItemsForUser(user) {
+  return navigationItems.filter(
+    (item) => !item.requiresAdmin || isAdminUser(user),
+  )
+}
+
+export function getActiveNavigationItem(pathname, user) {
+  const availableNavigationItems = getNavigationItemsForUser(user)
+  const matchedNavigationItem = navigationItems.find(
+    (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
+  )
+
   return (
-    navigationItems.find(
-      (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
-    ) ?? navigationItems[0]
+    matchedNavigationItem ??
+    availableNavigationItems[0] ??
+    navigationItems[0]
   )
 }

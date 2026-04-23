@@ -7,6 +7,13 @@ import {
   persistAuthSession,
 } from './auth-storage.js'
 import {
+  canUseLauncherActionsForUser,
+  formatUserRoleLabel,
+  isAdminUser,
+  isViewerOnlyRole,
+  normalizeUserRole,
+} from './authz.js'
+import {
   fetchCurrentSession,
   loginAuth,
   logoutAuth,
@@ -14,30 +21,61 @@ import {
 
 const AuthContext = createContext(null)
 
+const defaultAppCapabilities = {
+  launchWriteEnabled: false,
+  launchConfirmationText: 'CREATE PAUSED META AD',
+}
+
+function normalizeAuthUser(user) {
+  if (!user) {
+    return null
+  }
+
+  return {
+    ...user,
+    role: normalizeUserRole(user.role),
+  }
+}
+
 function normalizeStoredSession(apiSession) {
   return {
     token: apiSession?.session?.token ?? apiSession?.token ?? '',
     expiresAt: apiSession?.session?.expiresAt ?? apiSession?.expiresAt ?? null,
-    user: apiSession?.user ?? null,
+    user: normalizeAuthUser(apiSession?.user),
+    capabilities: {
+      launchWriteEnabled:
+        typeof apiSession?.capabilities?.launchWriteEnabled === 'boolean'
+          ? apiSession.capabilities.launchWriteEnabled
+          : defaultAppCapabilities.launchWriteEnabled,
+      launchConfirmationText:
+        apiSession?.capabilities?.launchConfirmationText ??
+        defaultAppCapabilities.launchConfirmationText,
+    },
   }
 }
 
 export function AuthProvider({ children }) {
   const [authState, setAuthState] = useState(() => {
     const storedSession = getStoredAuthSession()
+    const normalizedUser = normalizeAuthUser(storedSession?.user)
 
     if (!storedSession?.token) {
       return {
         status: 'unauthenticated',
         session: null,
         user: null,
+        capabilities: defaultAppCapabilities,
       }
     }
 
     return {
       status: 'checking',
-      session: storedSession,
-      user: storedSession.user ?? null,
+      session: {
+        ...storedSession,
+        user: normalizedUser,
+      },
+      user: normalizedUser,
+      capabilities: storedSession.capabilities ?? defaultAppCapabilities,
     }
   })
 
@@ -72,6 +110,7 @@ export function AuthProvider({ children }) {
           status: 'authenticated',
           session: nextSession,
           user: nextSession.user,
+          capabilities: nextSession.capabilities,
         })
       } catch {
         if (abortController.signal.aborted) {
@@ -83,6 +122,7 @@ export function AuthProvider({ children }) {
           status: 'unauthenticated',
           session: null,
           user: null,
+          capabilities: defaultAppCapabilities,
         })
       }
     }
@@ -96,6 +136,16 @@ export function AuthProvider({ children }) {
     }
   }, [authState.session, authState.status])
 
+  const currentUserRole = authState.user ? normalizeUserRole(authState.user) : null
+  const currentUserRoleLabel = currentUserRole
+    ? formatUserRoleLabel(currentUserRole)
+    : null
+  const canUseLauncherActions = authState.user
+    ? canUseLauncherActionsForUser(authState.user)
+    : false
+  const isAdmin = authState.user ? isAdminUser(authState.user) : false
+  const isViewerOnly = authState.user ? isViewerOnlyRole(authState.user) : false
+
   const login = useCallback(async (credentials) => {
     const response = await loginAuth(credentials)
     const nextSession = normalizeStoredSession(response)
@@ -105,6 +155,7 @@ export function AuthProvider({ children }) {
       status: 'authenticated',
       session: nextSession,
       user: nextSession.user,
+      capabilities: nextSession.capabilities,
     })
 
     return nextSession
@@ -124,6 +175,7 @@ export function AuthProvider({ children }) {
       status: 'unauthenticated',
       session: null,
       user: null,
+      capabilities: defaultAppCapabilities,
     })
   }, [authState.session])
 
@@ -134,10 +186,25 @@ export function AuthProvider({ children }) {
       isCheckingAuth: authState.status === 'checking',
       session: authState.session,
       currentUser: authState.user,
+      currentUserRole,
+      currentUserRoleLabel,
+      canUseLauncherActions,
+      isAdmin,
+      isViewerOnly,
+      appCapabilities: authState.capabilities ?? defaultAppCapabilities,
       login,
       logout,
     }),
-    [authState, login, logout],
+    [
+      authState,
+      canUseLauncherActions,
+      currentUserRole,
+      currentUserRoleLabel,
+      isAdmin,
+      isViewerOnly,
+      login,
+      logout,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

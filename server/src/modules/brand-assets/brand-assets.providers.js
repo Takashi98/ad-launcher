@@ -1,6 +1,9 @@
 const config = require("../../config/env");
 const metaService = require("../meta/meta.service");
 const {
+  getBrandMetaAccountContextOrThrow
+} = require("../brands/brands.service");
+const {
   getFacebookPageById,
   getFacebookPagesForBrand,
   getInstagramAccountById,
@@ -29,7 +32,7 @@ function normalizeMetaPage(page, brand) {
     status: normalizeStatus(page.status),
     helperText:
       page.helperText ||
-      "Available from the configured Meta ad account."
+      "Available from the brand-mapped Meta ad account."
   };
 }
 
@@ -37,12 +40,14 @@ function normalizeMetaInstagramAccount(account, brand) {
   return {
     id: account.id,
     brandId: brand?.id ?? null,
+    pageId: account.pageId || null,
+    pageName: account.pageName || null,
     name: account.name,
     username: account.username || null,
     status: normalizeStatus(account.status),
     helperText:
       account.helperText ||
-      "Connected Instagram account available from Meta."
+      "Connected Instagram account available from the brand-mapped Meta account."
   };
 }
 
@@ -50,19 +55,26 @@ function normalizeMetaLeadForm(leadForm, brand) {
   return {
     id: leadForm.id,
     brandId: brand?.id ?? null,
+    pageId: leadForm.pageId || null,
+    pageName: leadForm.pageName || null,
     name: leadForm.name,
     status: normalizeStatus(leadForm.status),
     helperText:
       leadForm.helperText ||
-      "Lead form available from the configured Meta Pages."
+      "Lead form available from the brand-mapped Meta Pages."
   };
 }
 
 async function listFacebookPageRecordsForBrand(brand) {
   if (config.dataSource === "meta") {
-    const metaPages = await metaService.listPromotedPages();
+    const metaContext = await getBrandMetaAccountContextOrThrow(brand);
+    const metaPages = await metaService.listPromotedPages({
+      adAccountId: metaContext.adAccountId
+    });
 
-    return metaPages.items.map((page) => normalizeMetaPage(page, brand)).sort(sortAssets);
+    return metaPages.items
+      .map((page) => normalizeMetaPage(page, metaContext.brand))
+      .sort(sortAssets);
   }
 
   return getFacebookPagesForBrand(brand.id);
@@ -70,10 +82,13 @@ async function listFacebookPageRecordsForBrand(brand) {
 
 async function listInstagramAccountRecordsForBrand(brand) {
   if (config.dataSource === "meta") {
-    const metaAccounts = await metaService.listInstagramAccounts();
+    const metaContext = await getBrandMetaAccountContextOrThrow(brand);
+    const metaAccounts = await metaService.listInstagramAccounts({
+      adAccountId: metaContext.adAccountId
+    });
 
     return metaAccounts.items
-      .map((account) => normalizeMetaInstagramAccount(account, brand))
+      .map((account) => normalizeMetaInstagramAccount(account, metaContext.brand))
       .sort(sortAssets);
   }
 
@@ -82,10 +97,13 @@ async function listInstagramAccountRecordsForBrand(brand) {
 
 async function listLeadFormRecordsForBrand(brand) {
   if (config.dataSource === "meta") {
-    const metaLeadForms = await metaService.listLeadForms();
+    const metaContext = await getBrandMetaAccountContextOrThrow(brand);
+    const metaLeadForms = await metaService.listLeadForms({
+      adAccountId: metaContext.adAccountId
+    });
 
     return metaLeadForms.items
-      .map((leadForm) => normalizeMetaLeadForm(leadForm, brand))
+      .map((leadForm) => normalizeMetaLeadForm(leadForm, metaContext.brand))
       .sort(sortAssets);
   }
 

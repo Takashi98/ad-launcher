@@ -53,6 +53,8 @@ function buildInstagramAccountResponse(account) {
   return {
     id: account.id,
     brandId: account.brandId,
+    pageId: account.pageId || null,
+    pageName: account.pageName || null,
     name: account.name,
     username: account.username || null,
     status: account.status,
@@ -64,14 +66,18 @@ function buildLeadFormResponse(leadForm) {
   return {
     id: leadForm.id,
     brandId: leadForm.brandId,
+    pageId: leadForm.pageId || null,
+    pageName: leadForm.pageName || null,
     name: leadForm.name,
     status: leadForm.status,
     helperText: leadForm.helperText
   };
 }
 
-async function listFacebookPages(brandId) {
-  const brand = getBrandOrThrow(validateBrandId(brandId));
+async function listFacebookPages(brandId, authUser) {
+  const brand = await getBrandOrThrow(validateBrandId(brandId), {
+    user: authUser
+  });
   const pages = await listFacebookPageRecordsForBrand(brand);
 
   return {
@@ -80,8 +86,10 @@ async function listFacebookPages(brandId) {
   };
 }
 
-async function listInstagramAccounts(brandId) {
-  const brand = getBrandOrThrow(validateBrandId(brandId));
+async function listInstagramAccounts(brandId, authUser) {
+  const brand = await getBrandOrThrow(validateBrandId(brandId), {
+    user: authUser
+  });
   const accounts = await listInstagramAccountRecordsForBrand(brand);
 
   return {
@@ -90,8 +98,10 @@ async function listInstagramAccounts(brandId) {
   };
 }
 
-async function listLeadForms(brandId) {
-  const brand = getBrandOrThrow(validateBrandId(brandId));
+async function listLeadForms(brandId, authUser) {
+  const brand = await getBrandOrThrow(validateBrandId(brandId), {
+    user: authUser
+  });
   const leadForms = await listLeadFormRecordsForBrand(brand);
 
   return {
@@ -102,7 +112,9 @@ async function listLeadForms(brandId) {
 
 async function getFacebookPageOrThrow(pageId, options = {}) {
   const normalizedPageId = String(pageId || "").trim();
-  const brand = options.brandId ? getBrandOrThrow(options.brandId.trim()) : null;
+  const brand = options.brandId
+    ? await getBrandOrThrow(options.brandId.trim())
+    : null;
   const page = await getFacebookPageRecordById(normalizedPageId, {
     brand
   });
@@ -121,7 +133,9 @@ async function getFacebookPageOrThrow(pageId, options = {}) {
 
 async function getInstagramAccountOrThrow(accountId, options = {}) {
   const normalizedAccountId = String(accountId || "").trim();
-  const brand = options.brandId ? getBrandOrThrow(options.brandId.trim()) : null;
+  const brand = options.brandId
+    ? await getBrandOrThrow(options.brandId.trim())
+    : null;
   const account = await getInstagramAccountRecordById(normalizedAccountId, {
     brand
   });
@@ -144,7 +158,9 @@ async function getInstagramAccountOrThrow(accountId, options = {}) {
 
 async function getLeadFormOrThrow(leadFormId, options = {}) {
   const normalizedLeadFormId = String(leadFormId || "").trim();
-  const brand = options.brandId ? getBrandOrThrow(options.brandId.trim()) : null;
+  const brand = options.brandId
+    ? await getBrandOrThrow(options.brandId.trim())
+    : null;
   const leadForm = await getLeadFormRecordById(normalizedLeadFormId, {
     brand
   });

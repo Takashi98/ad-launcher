@@ -39,6 +39,12 @@ function normalizeStatus(value) {
   return value ? String(value).toLowerCase() : "unknown";
 }
 
+function normalizeMetaId(value) {
+  const normalizedValue = String(value || "").trim();
+
+  return normalizedValue || null;
+}
+
 function normalizeActiveStatus(value) {
   const normalizedValue = normalizeStatus(value);
 
@@ -184,8 +190,8 @@ function buildPromotedPageResponse(page) {
     status,
     isSelectable: true,
     helperText: page.category
-      ? `${page.category} available from the configured Meta ad account.`
-      : "Available from the configured Meta ad account."
+      ? `${page.category} available from the effective Meta ad account.`
+      : "Available from the effective Meta ad account."
   };
 }
 
@@ -234,6 +240,22 @@ function buildLeadFormResponse(leadForm, page) {
   };
 }
 
+function buildCreatedAdCreativeResponse(response, fallbackName) {
+  return {
+    id: normalizeMetaId(response?.id),
+    name: fallbackName || null
+  };
+}
+
+function buildCreatedAdResponse(response, params) {
+  return {
+    id: normalizeMetaId(response?.id),
+    name: params.name || null,
+    adSetId: params.adset_id || null,
+    status: normalizeStatus(params.status)
+  };
+}
+
 function mergeCampaignInsights(insights) {
   const insightsByCampaignId = new Map();
 
@@ -267,9 +289,13 @@ function mergeCampaignInsights(insights) {
   return [...insightsByCampaignId.values()];
 }
 
-async function getStatus() {
-  const configSnapshot = metaClient.buildSafeConfigSnapshot();
-  const adAccount = await metaClient.fetchAdAccountSummary();
+async function getStatus(options = {}) {
+  const configSnapshot = metaClient.buildSafeConfigSnapshot({
+    adAccountId: options.adAccountId
+  });
+  const adAccount = await metaClient.fetchAdAccountSummary({
+    adAccountId: options.adAccountId
+  });
 
   return {
     config: configSnapshot,
@@ -288,9 +314,13 @@ async function getStatus() {
   };
 }
 
-async function listCampaigns() {
-  const campaigns = await metaClient.fetchCampaigns();
-  const configSnapshot = metaClient.buildSafeConfigSnapshot();
+async function listCampaigns(options = {}) {
+  const campaigns = await metaClient.fetchCampaigns({
+    adAccountId: options.adAccountId
+  });
+  const configSnapshot = metaClient.buildSafeConfigSnapshot({
+    adAccountId: options.adAccountId
+  });
   const items = campaigns.map(buildCampaignResponse).sort(bySelectableStatusThenName);
 
   return {
@@ -305,8 +335,10 @@ async function listCampaigns() {
   };
 }
 
-async function listCampaignInsights() {
-  const campaignInsights = await metaClient.fetchCampaignInsights();
+async function listCampaignInsights(options = {}) {
+  const campaignInsights = await metaClient.fetchCampaignInsights({
+    adAccountId: options.adAccountId
+  });
   const items = mergeCampaignInsights(
     campaignInsights.map(buildCampaignInsightResponse)
   );
@@ -321,7 +353,7 @@ async function listCampaignInsights() {
   };
 }
 
-async function listAdSets(campaignId) {
+async function listAdSets(campaignId, options = {}) {
   const hasCampaignIdQuery =
     campaignId !== undefined && campaignId !== null && String(campaignId).trim() === "";
 
@@ -340,8 +372,12 @@ async function listAdSets(campaignId) {
   }
 
   const normalizedCampaignId = campaignId ? String(campaignId).trim() : null;
-  const adSets = await metaClient.fetchAdSets(normalizedCampaignId);
-  const configSnapshot = metaClient.buildSafeConfigSnapshot();
+  const adSets = await metaClient.fetchAdSets(normalizedCampaignId, {
+    adAccountId: options.adAccountId
+  });
+  const configSnapshot = metaClient.buildSafeConfigSnapshot({
+    adAccountId: options.adAccountId
+  });
   const items = adSets.map(buildAdSetResponse).sort(bySelectableStatusThenName);
 
   return {
@@ -359,9 +395,13 @@ async function listAdSets(campaignId) {
   };
 }
 
-async function listPromotedPages() {
-  const promotedPages = await metaClient.fetchPromotedPages();
-  const configSnapshot = metaClient.buildSafeConfigSnapshot();
+async function listPromotedPages(options = {}) {
+  const promotedPages = await metaClient.fetchPromotedPages({
+    adAccountId: options.adAccountId
+  });
+  const configSnapshot = metaClient.buildSafeConfigSnapshot({
+    adAccountId: options.adAccountId
+  });
   const items = promotedPages
     .map(buildPromotedPageResponse)
     .sort(bySelectableStatusThenName);
@@ -378,11 +418,19 @@ async function listPromotedPages() {
   };
 }
 
-async function listInstagramAccounts() {
-  const promotedPages = await metaClient.fetchPromotedPages();
-  const configSnapshot = metaClient.buildSafeConfigSnapshot();
+async function listInstagramAccounts(options = {}) {
+  const promotedPages = await metaClient.fetchPromotedPages({
+    adAccountId: options.adAccountId
+  });
+  const configSnapshot = metaClient.buildSafeConfigSnapshot({
+    adAccountId: options.adAccountId
+  });
   const settledPageDetails = await Promise.allSettled(
-    promotedPages.map((page) => metaClient.fetchPageIdentity(page.id))
+    promotedPages.map((page) =>
+      metaClient.fetchPageIdentity(page.id, {
+        adAccountId: options.adAccountId
+      })
+    )
   );
   const errors = [];
   const instagramAccountsById = new Map();
@@ -418,15 +466,24 @@ async function listInstagramAccounts() {
   };
 }
 
-async function listLeadForms() {
-  const promotedPages = await metaClient.fetchPromotedPages();
-  const configSnapshot = metaClient.buildSafeConfigSnapshot();
+async function listLeadForms(options = {}) {
+  const promotedPages = await metaClient.fetchPromotedPages({
+    adAccountId: options.adAccountId
+  });
+  const configSnapshot = metaClient.buildSafeConfigSnapshot({
+    adAccountId: options.adAccountId
+  });
   const settledLeadForms = await Promise.allSettled(
     promotedPages.map(async (page) => {
-      const pageAccess = await metaClient.fetchPageAccess(page.id);
+      const pageAccess = await metaClient.fetchPageAccess(page.id, {
+        adAccountId: options.adAccountId
+      });
       const forms = await metaClient.fetchPageLeadForms(
         page.id,
-        pageAccess.access_token
+        pageAccess.access_token,
+        {
+          adAccountId: options.adAccountId
+        }
       );
 
       return forms.map((form) =>
@@ -471,6 +528,36 @@ async function listLeadForms() {
   };
 }
 
+async function createAdCreative(params, options = {}) {
+  const response = await metaClient.createAdCreative(params, {
+    adAccountId: options.adAccountId
+  });
+  const creative = buildCreatedAdCreativeResponse(response, params.name);
+
+  if (!creative.id) {
+    throw new AppError(502, "Meta did not return an ad creative id.", {
+      code: "META_RESPONSE_INVALID"
+    });
+  }
+
+  return creative;
+}
+
+async function createAd(params, options = {}) {
+  const response = await metaClient.createAd(params, {
+    adAccountId: options.adAccountId
+  });
+  const ad = buildCreatedAdResponse(response, params);
+
+  if (!ad.id) {
+    throw new AppError(502, "Meta did not return an ad id.", {
+      code: "META_RESPONSE_INVALID"
+    });
+  }
+
+  return ad;
+}
+
 module.exports = {
   getStatus,
   listCampaigns,
@@ -478,5 +565,7 @@ module.exports = {
   listAdSets,
   listPromotedPages,
   listInstagramAccounts,
-  listLeadForms
+  listLeadForms,
+  createAdCreative,
+  createAd
 };

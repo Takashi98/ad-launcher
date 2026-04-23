@@ -3,6 +3,7 @@ import { useBrandContext } from '../app/brand-context.jsx'
 import { useCampaignContext } from '../app/campaign-context.jsx'
 import { useAdSetContext } from '../app/adset-context.jsx'
 import BrandRequiredState from '../components/BrandRequiredState.jsx'
+import RestrictedAccessState from '../components/RestrictedAccessState.jsx'
 import CampaignCard from '../components/CampaignCard.jsx'
 import PerformanceSummaryCard from '../components/PerformanceSummaryCard.jsx'
 import AdSetCard from '../components/AdSetCard.jsx'
@@ -26,6 +27,7 @@ function CampaignsPage() {
   const {
     brandsError,
     brandsStatus,
+    hasAccessibleBrands,
     refreshBrands,
     selectedBrand,
   } = useBrandContext()
@@ -94,6 +96,39 @@ function CampaignsPage() {
   }
 
   if (!selectedBrand) {
+    if (!hasAccessibleBrands) {
+      return (
+        <RestrictedAccessState
+          eyebrow="Brand access restricted"
+          title="Campaigns are unavailable without brand access"
+          description="This signed-in session does not currently have any backend-approved brands, so campaign and ad-set discovery cannot be scoped safely."
+          actionLabel="Open Brands"
+          actionTo="/brands"
+          secondaryLabel="Backend brand rules applied"
+          items={[
+            {
+              eyebrow: 'Brand scope',
+              title: 'Campaigns only load inside allowed brands',
+              description:
+                'The backend now filters campaign and ad-set contract routes by the current user and allowed brand ids before the frontend ever receives data.',
+            },
+            {
+              eyebrow: 'Safe fallback',
+              title: 'Saved brand context is cleared',
+              description:
+                'If a previously selected brand is no longer allowed, the shared brand context is removed before Campaigns can continue.',
+            },
+            {
+              eyebrow: 'Next step',
+              title: 'Request brand assignment',
+              description:
+                'Ask an admin to assign one or more brands to this user, then refresh Brands and select the working brand before returning here.',
+            },
+          ]}
+        />
+      )
+    }
+
     return (
       <BrandRequiredState
         pageLabel="Campaigns"

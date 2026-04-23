@@ -6,6 +6,9 @@ const CTA_OPTIONS = new Set([
   "APPLY_NOW"
 ]);
 
+const LAUNCH_CONFIRMATION_TEXT = "CREATE PAUSED META AD";
+
 module.exports = {
-  CTA_OPTIONS
+  CTA_OPTIONS,
+  LAUNCH_CONFIRMATION_TEXT
 };

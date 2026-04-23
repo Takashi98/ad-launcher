@@ -1,5 +1,8 @@
 const config = require("../../config/env");
 const metaService = require("../meta/meta.service");
+const {
+  getBrandMetaAccountContextOrThrow
+} = require("../brands/brands.service");
 const { getCampaignById, getCampaignsForBrand } = require("./campaigns.data");
 
 const EMPTY_LAST_3_DAYS = Object.freeze({
@@ -9,7 +12,7 @@ const EMPTY_LAST_3_DAYS = Object.freeze({
 });
 
 function buildMetaCampaignDescription() {
-  return "Live Meta campaign synced from the configured ad account with last-3-days insights when available.";
+  return "Live Meta campaign synced from the brand-mapped ad account with last-3-days insights when available.";
 }
 
 function normalizeLast3Days(last3Days) {
@@ -34,9 +37,14 @@ function normalizeMetaCampaign(metaCampaign, brand, campaignInsights) {
 }
 
 async function listMetaCampaignRecords(brand) {
+  const metaContext = await getBrandMetaAccountContextOrThrow(brand);
   const [metaCampaigns, metaInsights] = await Promise.all([
-    metaService.listCampaigns(),
-    metaService.listCampaignInsights()
+    metaService.listCampaigns({
+      adAccountId: metaContext.adAccountId
+    }),
+    metaService.listCampaignInsights({
+      adAccountId: metaContext.adAccountId
+    })
   ]);
   const insightsByCampaignId = new Map(
     metaInsights.items.map((campaignInsight) => [
@@ -46,7 +54,11 @@ async function listMetaCampaignRecords(brand) {
   );
 
   return metaCampaigns.items.map((campaign) =>
-    normalizeMetaCampaign(campaign, brand, insightsByCampaignId.get(campaign.id))
+    normalizeMetaCampaign(
+      campaign,
+      metaContext.brand,
+      insightsByCampaignId.get(campaign.id)
+    )
   );
 }
 

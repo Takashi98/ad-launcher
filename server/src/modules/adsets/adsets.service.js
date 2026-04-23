@@ -30,7 +30,7 @@ function buildAdSetResponse(adSet) {
   };
 }
 
-async function listAdSets({ brandId, campaignId }) {
+async function listAdSets({ brandId, campaignId }, authUser) {
   const validationErrors = [];
 
   if (!brandId || !brandId.trim()) {
@@ -58,7 +58,9 @@ async function listAdSets({ brandId, campaignId }) {
 
   const normalizedBrandId = brandId.trim();
   const normalizedCampaignId = campaignId.trim();
-  const brand = getBrandOrThrow(normalizedBrandId);
+  const brand = await getBrandOrThrow(normalizedBrandId, {
+    user: authUser
+  });
   const campaign = await getCampaignOrThrow(normalizedCampaignId, {
     brandId: normalizedBrandId
   });
@@ -112,7 +114,9 @@ async function listAdSets({ brandId, campaignId }) {
 
 async function getAdSetOrThrow(adSetId, options = {}) {
   const normalizedAdSetId = String(adSetId || "").trim();
-  const brand = options.brandId ? getBrandOrThrow(options.brandId.trim()) : null;
+  const brand = options.brandId
+    ? await getBrandOrThrow(options.brandId.trim())
+    : null;
   const adSet = await getAdSetRecordById(normalizedAdSetId, {
     brand,
     campaignId: options.campaignId

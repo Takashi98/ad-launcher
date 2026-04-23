@@ -1,10 +1,16 @@
 const brandsService = require("./brands.service");
 
-function listBrands(req, res) {
-  res.status(200).json({
-    ok: true,
-    data: brandsService.listBrands()
-  });
+async function listBrands(req, res, next) {
+  try {
+    const response = await brandsService.listBrands(req.auth?.user);
+
+    res.status(200).json({
+      ok: true,
+      data: response
+    });
+  } catch (error) {
+    next(error);
+  }
 }
 
 module.exports = {

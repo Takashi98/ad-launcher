@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { fetchBrands } from '../services/mock-contract-api.js'
 
 const BrandContext = createContext(null)
@@ -20,6 +20,7 @@ function getStoredBrandId() {
 export function BrandProvider({ children }) {
   const [storedSelectedBrandId, setStoredSelectedBrandId] =
     useState(getStoredBrandId)
+  const [brandAccessNotice, setBrandAccessNotice] = useState(null)
   const [reloadToken, setReloadToken] = useState(0)
   const [brandsState, setBrandsState] = useState({
     items: [],
@@ -31,6 +32,12 @@ export function BrandProvider({ children }) {
   const selectedBrand =
     brands.find((brand) => brand.id === storedSelectedBrandId) ?? null
   const selectedBrandId = selectedBrand?.id ?? null
+  const hasAccessibleBrands = brands.length > 0
+  const storedSelectedBrandIdRef = useRef(storedSelectedBrandId)
+
+  useEffect(() => {
+    storedSelectedBrandIdRef.current = storedSelectedBrandId
+  }, [storedSelectedBrandId])
 
   useEffect(() => {
     const abortController = new AbortController()
@@ -44,6 +51,20 @@ export function BrandProvider({ children }) {
 
       try {
         const response = await fetchBrands({ signal: abortController.signal })
+        const nextStoredSelectedBrandId = storedSelectedBrandIdRef.current
+        const hasSelectedBrandAccess =
+          nextStoredSelectedBrandId &&
+          response.items.some((brand) => brand.id === nextStoredSelectedBrandId)
+
+        if (nextStoredSelectedBrandId && !hasSelectedBrandAccess) {
+          setStoredSelectedBrandId(null)
+          setBrandAccessNotice({
+            type: 'selection-cleared',
+            brandId: nextStoredSelectedBrandId,
+            message:
+              'Your saved brand selection is no longer available to this account, so the app cleared it before continuing.',
+          })
+        }
 
         setBrandsState({
           items: response.items,
@@ -87,13 +108,19 @@ export function BrandProvider({ children }) {
   }, [brandsState.status, selectedBrand])
 
   function selectBrand(brandId) {
+    setBrandAccessNotice(null)
     setStoredSelectedBrandId(
       brands.some((brand) => brand.id === brandId) ? brandId : null,
     )
   }
 
   function clearSelectedBrand() {
+    setBrandAccessNotice(null)
     setStoredSelectedBrandId(null)
+  }
+
+  function dismissBrandAccessNotice() {
+    setBrandAccessNotice(null)
   }
 
   function refreshBrands() {
@@ -107,6 +134,9 @@ export function BrandProvider({ children }) {
         brandsError: brandsState.error,
         brandsStatus: brandsState.status,
         isLoadingBrands: brandsState.status === 'loading',
+        hasAccessibleBrands,
+        brandAccessNotice,
+        dismissBrandAccessNotice,
         refreshBrands,
         selectedBrand,
         selectedBrandId,
